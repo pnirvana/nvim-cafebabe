@@ -127,3 +127,7 @@ nvim --clean --headless -l tests/indent.lua             # typing Spock code with
 
 `jvm/server` is the language server, test/run service and debug adapter; `jvm/runner` runs inside the project's JVM
 (compiler and test launcher, Java 8 bytecode); `jvm/maven-ext` exports the project model from a real Maven run.
+
+## License
+
+[MIT](LICENSE)
