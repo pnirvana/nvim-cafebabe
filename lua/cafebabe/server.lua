@@ -7,6 +7,7 @@ M.dir = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.normalize(debug.geti
 M.dist = M.dir .. "/dist"
 M.cache = vim.fn.stdpath("cache") .. "/cafebabe"
 M.log = M.cache .. "/server.log"
+M.current = nil ---@type string? root of the project whose file was used last
 M.projects = {} ---@type table<string, table> root -> last cafebabe/project payload
 
 --- Major version of the JDK at `home`, or nil.
@@ -150,8 +151,10 @@ function M.enable()
       end
       path = vim.fs.normalize(path)
       if M.is_library(path) then
+        -- Library files belong to the project they were reached from.
         local c = vim.lsp.get_clients({ name = "cafebabe" })[1]
-        return c and on_dir(c.config.root_dir)
+        local root = M.current or c and c.config.root_dir
+        return root and on_dir(root)
       end
       on_dir(M.root(path))
     end,
@@ -177,6 +180,7 @@ function M.enable()
         vim.api.nvim_exec_autocmds("User", { pattern = "CafebabeProject", data = p })
       end,
       ["cafebabe/test"] = function(_, e) require("cafebabe.test").event(e) end,
+      ["cafebabe/sources"] = function(_, p, ctx) require("cafebabe.library").downloaded(p, ctx.client_id) end,
       ["cafebabe/status"] = function(_, p) M.status = p.text end,
     },
     commands = {
@@ -187,6 +191,7 @@ function M.enable()
         vim.api.nvim_win_set_cursor(0, { a.line + 1, vim.str_byteindex(line, "utf-16", a.character, false) })
         vim.lsp.buf.rename()
       end,
+      ["cafebabe.downloadSources"] = function() require("cafebabe.library").download() end,
       ["cafebabe.createTest"] = function(cmd) require("cafebabe.test").create(cmd.arguments[1].type) end,
     },
   })

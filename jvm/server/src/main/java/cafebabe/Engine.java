@@ -54,13 +54,33 @@ public final class Engine implements JavaCompletion.Types {
         java.jdk = jdk;
         library.jdk = jdk;
         sources.project(p);
+        for (Source s : sources.all()) if (s.scope == null) s.scope = origin(s.path); // open library files
     }
 
     /** Opened library files are analysed in the scope of the file they were reached from. */
     public Source open(Path p, String text, int version) {
         Source s = sources.open(p, text, version);
-        if (s.scope == null) s.scope = library.origins.getOrDefault(p, project.modules.get(0).test);
+        if (s.scope == null) s.scope = origin(p);
         return s;
+    }
+
+    /** Scope for a file outside the source folders. */
+    public Scope origin(Path p) {
+        Scope s = library.origin(project, p);
+        return s != null ? s : project.modules.get(0).test;
+    }
+
+    /** The place in the library's real source that corresponds to one in a decompiled file, or null. */
+    public Loc attached(Source s, int offset) {
+        if (!library.decompiled(s.path) || s.topLevel().isEmpty()) return null;
+        Path p = library.source(s.scope, s.topLevel().get(0));
+        if (p == null || library.decompiled(p)) return null;
+        Decl[] at = {null};
+        Decl.walk(decls(s), d -> { if (d.full.has(offset)) at[0] = d; });
+        List<Decl> ds = library.decls(p);
+        Decl d = at[0] == null ? null : pick(ds, at[0].sym());
+        if (d == null && !ds.isEmpty()) d = ds.get(0);
+        try { return new Loc(p, new Text(Files.readString(p)), d == null ? new Span(0, 0) : d.span); } catch (IOException e) { return null; }
     }
 
     public Unit unit(Source s) { return s.groovy ? groovy.analyze(s) : java.analyze(s); }

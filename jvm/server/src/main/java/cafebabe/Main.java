@@ -397,7 +397,7 @@ public final class Main {
             if (uri == null) throw new RpcError(-32601, "Unsupported: " + method);
             return null;
         }
-        if (s.scope == null) s.scope = engine.library.origins.getOrDefault(path, engine.project.modules.get(0).test);
+        if (s.scope == null) s.scope = engine.origin(path);
         boolean lib = engine.library.contains(path);
         Text t = s.text;
         int o = p.has("position") ? t.offset(J.sub(p, "position")) : 0;
@@ -421,7 +421,7 @@ public final class Main {
             case "textDocument/inlayHint" -> lib ? null : engine.inlayHints(s, from, to);
             case "textDocument/prepareRename" -> engine.prepareRename(s, o);
             case "textDocument/rename" -> engine.rename(s, o, J.str(p, "newName"));
-            case "textDocument/codeAction" -> lib ? null : actions.actions(s, from, to, J.sub(p, "context"));
+            case "textDocument/codeAction" -> lib ? sourceActions(path) : actions.actions(s, from, to, J.sub(p, "context"));
             case "textDocument/prepareCallHierarchy" -> engine.prepareHierarchy(s, o, false);
             case "textDocument/prepareTypeHierarchy" -> engine.prepareHierarchy(s, o, true);
             case "textDocument/foldingRange" -> folds(s);
@@ -431,6 +431,12 @@ public final class Main {
                 for (String k : new String[] {"tabSize", "insertSpaces"}) if (!f.has(k) && given.has(k)) f.add(k, given.get(k));
                 if (s.groovy) yield Format.groovy(t, whole ? 0 : from, whole ? -1 : to, J.num(J.sub(f, "groovy"), "tabSize", J.num(f, "tabSize", 4)), J.bool(f, "insertSpaces", true), J.sub(f, "groovy"));
                 yield format.java(t, whole ? 0 : from, whole ? -1 : to, f, s.scope.module.level());
+            }
+            case "cafebabe/attached" -> { var l = engine.attached(s, o); yield l == null ? null : l.json(); }
+            case "cafebabe/downloadSources" -> {
+                Project.Dep d = engine.library.decompiled(path) ? engine.library.dependency(engine.project, path) : null;
+                if (d != null) { fetched.add(gav(d)); download(d, true); }
+                yield d == null ? "" : d.artifactId();
             }
             case "cafebabe/tests" -> Tests.of(engine, s);
             case "cafebabe/counterpart" -> J.arr(Tests.counterpart(engine, s), x -> x.path.toString());
@@ -483,11 +489,7 @@ public final class Main {
         runs = new Runs(engine, builder, maven, rpc::notify);
         engine.project = Project.plain(root);
         engine.library.missingSources = (s, d) -> {
-            String gav = d.groupId() + ":" + d.artifactId() + ":" + d.version();
-            if (!J.bool(settings, "downloadSources", true) || !fetched.add(gav)) return;
-            Thread.startVirtualThread(() -> {
-                try (Progress g = new Progress("Downloading sources of " + d.artifactId())) { maven.fetch(root, builder.jdk == null ? null : builder.jdk.home(), gav + ":jar:sources"); }
-            });
+            if (J.bool(settings, "downloadSources", true) && fetched.add(gav(d))) download(d, false);
         };
         Log.info("cafebabe for " + root + " on Java " + Runtime.version());
         return J.obj("serverInfo", J.obj("name", "cafebabe", "version", "0.1.0"), "capabilities", J.obj(
@@ -502,6 +504,24 @@ public final class Main {
                 "renameProvider", J.obj("prepareProvider", true), "callHierarchyProvider", true, "typeHierarchyProvider", true,
                 "semanticTokensProvider", J.obj("legend", J.obj("tokenTypes", Engine.TOKEN_TYPES, "tokenModifiers", Engine.TOKEN_MODIFIERS), "full", true),
                 "workspace", J.obj("fileOperations", J.obj("willRename", J.obj("filters", List.of(J.obj("scheme", "file", "pattern", J.obj("glob", "**/*.{java,groovy}"))))))));
+    }
+
+    private static String gav(Project.Dep d) { return d.groupId() + ":" + d.artifactId() + ":" + d.version(); }
+
+    /** Fetches a library's sources; the client then swaps them in for decompiled files. */
+    private void download(Project.Dep d, boolean asked) {
+        Thread.startVirtualThread(() -> {
+            boolean ok;
+            try (Progress g = new Progress("Downloading sources of " + d.artifactId())) { ok = maven.fetch(root, builder.jdk == null ? null : builder.jdk.home(), gav(d) + ":jar:sources"); }
+            rpc.notify("cafebabe/sources", J.obj("artifact", d.artifactId() + " " + d.version(), "dir", engine.library.decompiled(d).toString(), "ok", ok, "asked", asked));
+        });
+    }
+
+    private JsonArray sourceActions(Path p) {
+        Project.Dep d = engine.library.decompiled(p) ? engine.library.dependency(engine.project, p) : null;
+        if (d == null) return new JsonArray();
+        String t = "Download sources of " + d.artifactId() + " " + d.version();
+        return J.arr(List.of(J.obj("title", t, "kind", "quickfix", "command", J.obj("title", t, "command", "cafebabe.downloadSources"))));
     }
 
     private void open(JsonObject d) {

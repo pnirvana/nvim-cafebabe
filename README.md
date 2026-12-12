@@ -108,8 +108,12 @@ opts = {
 }
 ```
 
-Library sources are downloaded from your Maven repositories on first navigation (`maven.download_sources = false`
-turns that off), and `:Cafebabe add-dependency` sends your search text to Maven Central.
+A library opens decompiled at first while its sources are downloaded from your Maven repositories; the source then takes
+the place of the decompiled file. With `maven.download_sources = false` that only happens when you ask for it, with
+`<leader>ca` in the decompiled file or `:Cafebabe download-sources`. `:Cafebabe mvn dependency:sources` fetches them for
+all dependencies. References searched from a library file are those in the project you opened it from.
+
+`:Cafebabe add-dependency` sends your search text to Maven Central.
 
 Groovy formatting has its own options, shown with their defaults:
 
@@ -145,6 +149,7 @@ cd jvm && mvn package                                    # build the server into
 nvim --clean --headless -l tests/e2e.lua <path to nvim-dap>   # end-to-end test on testdata/sample
 nvim --clean --headless -l tests/spring.lua             # the same for Spring and Lombok
 nvim --clean --headless -l tests/maven.lua mvnw 3.9.12   # one Maven version; options are listed in the file
+nvim --clean --headless -l tests/library.lua            # dependencies: sources, decompiled code, references
 nvim --clean --headless -l tests/indent.lua             # typing Spock code with indented labels
 ```
 

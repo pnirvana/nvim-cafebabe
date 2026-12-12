@@ -156,7 +156,8 @@ public final class Sources {
         Source s = files.get(p);
         if (s == null) return;
         s.open = false;
-        changedOnDisk(p);
+        // Library files only take part while they are open.
+        if (project == null || project.scopeOf(p) == null) remove(s); else changedOnDisk(p);
     }
 
     public synchronized boolean changedOnDisk(Path p) {

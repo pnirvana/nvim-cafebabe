@@ -98,7 +98,7 @@ public final class Library {
         try {
             for (Path jar : scope == null ? List.<Path>of() : scope.jars()) {
                 if (!classes(jar).contains(top)) continue;
-                String id = jar.getFileName().toString().replaceAll("\\.jar$", "");
+                String id = id(jar);
                 Path dir = cache.resolve(id);
                 Path src = jar.resolveSibling(id + "-sources.jar");
                 if (Files.exists(src)) {
@@ -109,7 +109,7 @@ public final class Library {
                 } else {
                     for (Project.Dep d : scope.module.deps) if (jar.equals(d.file())) missingSources.accept(scope, d);
                 }
-                Path out = cache.resolve(id + "-decompiled").resolve(rel + ".java");
+                Path out = cache.resolve(id + DECOMPILED).resolve(rel + ".java");
                 if (Files.exists(out) || decompile(jar, rel, out)) return known(out, scope);
                 return null;
             }
@@ -125,6 +125,33 @@ public final class Library {
             Log.warn("source of " + fqn, e);
         }
         return null;
+    }
+
+    private static final String DECOMPILED = "-decompiled";
+
+    public boolean decompiled(Path p) { return contains(p) && cache.relativize(p).getName(0).toString().endsWith(DECOMPILED); }
+
+    /** Directory of files decompiled from a jar. */
+    public Path decompiled(Project.Dep d) { return cache.resolve(id(d.file()) + DECOMPILED); }
+
+    private static String id(Path jar) { return jar.getFileName().toString().replaceAll("\\.jar$", ""); }
+
+    /** The dependency a library file belongs to, or null. */
+    public Project.Dep dependency(Project project, Path p) { var e = owner(project, p); return e == null ? null : e.getValue(); }
+
+    private Map.Entry<Scope, Project.Dep> owner(Project project, Path p) {
+        if (!contains(p)) return null;
+        String id = cache.relativize(p).getName(0).toString().replaceAll(DECOMPILED + "$", "");
+        for (Project.Module m : project.modules) for (Project.Dep d : m.deps) if (d.file() != null && !d.reactor() && id(d.file()).equals(id)) return Map.entry(m.test, d);
+        return null;
+    }
+
+    /** The scope to analyse a library file in: where it was opened from, or a module that uses the library. */
+    public Scope origin(Project project, Path p) {
+        Scope s = origins.get(p);
+        if (s != null && project.modules.contains(s.module)) return s;
+        var e = owner(project, p);
+        return e == null ? null : e.getKey();
     }
 
     private Path known(Path p, Scope s) { origins.put(p, s); return p; }

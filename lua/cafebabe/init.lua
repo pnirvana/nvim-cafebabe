@@ -39,6 +39,7 @@ M.commands = {
   endpoints = { function() require("cafebabe.spring").endpoints() end, "Pick a Spring HTTP endpoint" },
   beans = { function() require("cafebabe.spring").beans() end, "Pick a Spring bean" },
   reload = { function() require("cafebabe.server").request("cafebabe/reload", vim.empty_dict()) end, "Import the Maven project again" },
+  ["download-sources"] = { function() require("cafebabe.library").download() end, "Download the sources of the library in this buffer" },
   ["organize-imports"] = { organize, "Organize imports" },
   ["copy-reference"] = { function()
     local p = vim.lsp.util.make_position_params(0, "utf-16")
@@ -120,6 +121,7 @@ function M.setup(opts)
 
   on("ColorScheme", { callback = ui.highlights })
   on({ "BufReadPost" }, { pattern = server.cache .. "/library/*", callback = function(e) vim.bo[e.buf].readonly = true vim.bo[e.buf].modifiable = false end })
+  on("BufEnter", { pattern = { "*.java", "*.groovy" }, callback = function(e) require("cafebabe.library").entered(e.buf) end })
   if config.templates then on("BufNewFile", { pattern = { "*.java", "*.groovy" }, callback = function(e) template(e.buf) end }) end
   on("LspAttach", {
     callback = function(e)
@@ -130,6 +132,7 @@ function M.setup(opts)
         vim.notify_once(c.name .. " is attached next to cafebabe, so everything shows up twice. Disable it (e.g. the nvim-java plugin).", vim.log.levels.WARN)
       end
       if c.name ~= "cafebabe" or ft ~= "java" and ft ~= "groovy" then return end
+      if e.buf == vim.api.nvim_get_current_buf() then require("cafebabe.library").entered(e.buf) end
       if config.keymaps then keymaps(e.buf) end
       if ft == "groovy" and config.format.groovy.indent_size then vim.bo[e.buf].shiftwidth = config.format.groovy.indent_size end
       if ft == "groovy" and config.format.groovy.indent_labels then require("cafebabe.indent").attach(e.buf) end

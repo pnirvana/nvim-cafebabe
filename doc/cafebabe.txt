@@ -18,6 +18,7 @@ COMMANDS                                                         *:Cafebabe*
 :Cafebabe goto-test | create-test
 :Cafebabe maven | mvn {goals}             Maven window, run goals
 :Cafebabe add-dependency [query]          search Maven Central
+:Cafebabe download-sources                sources for a decompiled library file
 :Cafebabe endpoints | beans               pick a Spring endpoint or bean
 :Cafebabe status                          what the server is doing
 :Cafebabe reload | restart | log
