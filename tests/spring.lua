@@ -132,6 +132,21 @@ items = nil
 vim.cmd("Cafebabe beans")
 check("bean picker", wait(function() return items end, 10000) and table.concat(items, "\n"):find("standardPrices%s+StandardPrices%s+primary"), items)
 
+local picked
+vim.ui.select = function(list, o, cb) items = vim.tbl_map(o.format_item, list) cb(picked(list)) end
+local function class(query, want)
+  items = nil
+  picked = function(list) return vim.iter(list):find(function(x) return x.class == want end) end
+  vim.cmd("Cafebabe class " .. query)
+  wait(function() return items end, 20000)
+end
+class("ResTemp", "org.springframework.web.client.RestTemplate")
+check("class search finds dependencies", items and items[1]:find("^RestTemplate  org.springframework.web.client  spring%-web%-"), items and vim.list_slice(items, 1, 5))
+check("and opens them", wait(function() return vim.api.nvim_buf_get_name(0):find("/RestTemplate.java", 1, true) and vim.api.nvim_get_current_line():find("class RestTemplate") end, 60000), here())
+class("util.map.ent", "java.util.Map$Entry")
+check("class search finds nested JDK types", wait(function() return vim.api.nvim_buf_get_name(0):find("java/util/Map.java", 1, true) and vim.api.nvim_get_current_line():find("interface Entry") end, 20000), { items and vim.list_slice(items, 1, 5), here() })
+class("ProdContr", "shop.web.ProductController")
+check("class search puts the project first", items and items[1]:find("^ProductController  shop.web") and wait(function() return vim.api.nvim_buf_get_name(0):find("main/java/shop/web/ProductController.java", 1, true) end, 10000), { items, here() })
 edit(work .. "/src/main/java/shop/Product.java")
 goto_("String title", 8)
 vim.lsp.buf.rename("name")

@@ -39,6 +39,7 @@ M.commands = {
   endpoints = { function() require("cafebabe.spring").endpoints() end, "Pick a Spring HTTP endpoint" },
   beans = { function() require("cafebabe.spring").beans() end, "Pick a Spring bean" },
   reload = { function() require("cafebabe.server").request("cafebabe/reload", vim.empty_dict()) end, "Import the Maven project again" },
+  class = { function(a) require("cafebabe.classes").find(a and a[1]) end, "Find a class, also in dependencies and the JDK" },
   ["download-sources"] = { function() require("cafebabe.library").download() end, "Download the sources of the library in this buffer" },
   ["organize-imports"] = { organize, "Organize imports" },
   ["copy-reference"] = { function()
@@ -80,6 +81,7 @@ local function keymaps(buf)
   map("<leader>ji", has_kind("source.implement"), "Implement Methods")
   map("<leader>jm", function() V.toggle() end, "Maven Window")
   map("<leader>je", M.commands.endpoints[1], "Spring Endpoints")
+  map("<leader>jf", M.commands.class[1], "Find Class")
   map("<leader>jn", M.commands.beans[1], "Spring Beans")
   map("<leader>jy", M.commands["copy-reference"][1], "Copy Reference")
   map("<leader>jR", M.commands.reload[1], "Reload Maven Project")

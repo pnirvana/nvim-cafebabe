@@ -348,6 +348,11 @@ public final class Main {
                 for (Source s : engine.sources.all()) if (s.scope != null && s.scope.test) { JsonArray t = Tests.of(engine, s); if (!t.isEmpty()) a.add(J.obj("file", s.path.toString(), "module", s.scope.module.ga(), "tests", t)); }
                 yield a;
             }
+            case "cafebabe/classes" -> new Classes(engine).search(J.str(p, "query", ""));
+            case "cafebabe/class" -> {
+                var l = new Classes(engine).locate(p.has("uri") ? Uris.path(J.str(p, "uri")) : null, J.str(p, "class"));
+                yield l == null ? null : l.json();
+            }
             case "cafebabe/beans" -> engine.spring.beans();
             case "cafebabe/endpoints" -> engine.spring.endpoints();
             case "workspace/symbol" -> engine.workspaceSymbols(J.str(p, "query", ""));

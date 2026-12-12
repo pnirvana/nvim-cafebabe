@@ -38,6 +38,8 @@ marked executable. Opening a project runs its Maven build setup, so only open pr
   and decompiled classes), implementations, references, hover, signature help, rename (including Groovy properties
   and their Java accessors), file renames and moves, call and type hierarchy, semantic highlighting, inlay hints,
   formatting (Eclipse profiles for Java; aligned data tables for Spock).
+- **Class search** (`<leader>jf`): every class in the project, its dependencies and the JDK, by parts of the name
+  (`ResTemp`) or package (`util.Map.Entry`). Library classes open as source or decompiled.
 - **Spock**: typed data variables, block labels, mocks and interactions, feature names everywhere.
 - **Lombok**: understood everywhere, Groovy included. Getters, setters, `with` methods, builders and `@Singular`
   adders lead to their field and are renamed with it. `lombok.config` is respected.
@@ -80,7 +82,7 @@ format and debug keys work as usual.
 | `<leader>ts` / `to` | test window / output | `<leader>jo` / `jg` / `ji` | organize imports / generate / implement |
 | `<leader>tS` / `tw` | stop / watch | `<leader>jm` / `jR` | Maven window / reload project |
 | `<leader>je` | Spring endpoints | `<leader>jn` | Spring beans |
-| | | visual `<leader>jv` `jc` `jm` | extract variable, constant, method |
+| `<leader>jf` | find class, also in dependencies | visual `<leader>jv` `jc` `jm` | extract variable, constant, method |
 
 `g?` lists the keys of the test and Maven windows.
 
