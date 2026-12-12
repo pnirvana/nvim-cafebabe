@@ -10,7 +10,7 @@ M.defaults = {
     jvm_args = { "-Xmx2g" },
   },
   maven = {
-    command = nil, ---@type string? default: ./mvnw when present, else mvn
+    command = nil, ---@type string? default: the project's mvnw (also from a parent folder in the repository), else mvn
     profiles = {}, ---@type string[]
     auto_import = true, -- re-import when a pom.xml changes
     download_sources = true, -- fetch library sources on first navigation

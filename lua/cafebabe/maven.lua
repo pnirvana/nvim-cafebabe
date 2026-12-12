@@ -32,7 +32,7 @@ function M.run(goals, opts)
   vim.list_extend(cmd, goals)
   ui.terminal("maven", cmd, {
     cwd = p.root, title = "mvn " .. table.concat(goals, " "),
-    env = p.jdk and { JAVA_HOME = p.jdk.home } or nil,
+    env = type(p.mvnHome) == "string" and { JAVA_HOME = p.mvnHome } or nil,
     on_exit = function(code, out)
       local items = {}
       for _, l in ipairs(out) do

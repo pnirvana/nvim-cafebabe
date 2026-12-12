@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.*;
 import java.util.stream.Stream;
 
 /** Runs the user's Maven. */
@@ -26,13 +27,34 @@ public final class Maven {
         this.cache = cache;
     }
 
-    /** Wrapper if the project has one, else the configured or default executable. */
+    private static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
+    private static final String PROPERTIES = ".mvn/wrapper/maven-wrapper.properties";
+
+    /** Directory of the project's usable wrapper: the root itself or a directory above it in the same repository. */
+    static Path wrapper(Path root) {
+        Path found = null;
+        for (Path d = root; d != null; d = d.getParent()) {
+            // Without its properties the script fails, e.g. when .mvn was not committed.
+            if (found == null && Files.isRegularFile(d.resolve(WINDOWS ? "mvnw.cmd" : "mvnw")) && Files.isRegularFile(d.resolve(PROPERTIES))) {
+                if (d.equals(root)) return d;
+                found = d;
+            }
+            if (Files.exists(d.resolve(".git"))) return found;
+        }
+        return null;
+    }
+
+    /** The configured executable, else the project's wrapper, else mvn. */
     public List<String> base(Path root) {
         List<String> c = new ArrayList<>();
-        Path w = root.resolve(System.getProperty("os.name").startsWith("Windows") ? "mvnw.cmd" : "mvnw");
+        Path w = wrapper(root);
         if (command != null && !command.isBlank()) c.add(command);
-        else if (Files.isExecutable(w)) c.add(w.toString());
-        else c.add("mvn");
+        else if (w != null && WINDOWS) c.add(w.resolve("mvnw.cmd").toString());
+        else if (w != null) {
+            Path script = w.resolve("mvnw");
+            if (!Files.isExecutable(script)) c.add("sh"); // the mode is lost in archives and commits from Windows
+            c.add(script.toString());
+        } else c.add("mvn");
         if (!profiles.isEmpty()) c.add("-P" + String.join(",", profiles));
         return c;
     }
@@ -62,7 +84,10 @@ public final class Maven {
     private Path cacheFile(Path root) { return cache.resolve("projects").resolve(root.toString().replaceAll("[^\\w.-]+", "_") + ".json"); }
 
     private String fingerprint(Path root, JsonObject json) {
-        StringBuilder sb = new StringBuilder().append(profiles);
+        StringBuilder sb = new StringBuilder().append(profiles).append(command);
+        Path w = wrapper(root);
+        if (w != null) sb.append(w).append(w.resolve(PROPERTIES).toFile().lastModified());
+        for (String f : new String[] {"maven.config", "jvm.config", "extensions.xml"}) sb.append(root.resolve(".mvn").resolve(f).toFile().lastModified());
         try { sb.append(Files.getLastModifiedTime(dist.resolve("maven-ext.jar"))); } catch (IOException ignored) { }
         for (JsonObject m : J.objs(json, "modules")) for (String k : new String[] {"pom", "parent"}) {
             String p = J.str(m, k);
@@ -93,8 +118,8 @@ public final class Maven {
         for (boolean offline : new boolean[] {true, false}) {
             List<String> c = base(root);
             c.addAll(List.of("-B", "-q", "-Dstyle.color=never", "-Dmaven.ext.class.path=" + dist.resolve("maven-ext.jar"), "-Dcafebabe.out=" + out, "validate"));
-            if (offline) c.add(1, "-o");
-            Output o = exec(c, root, jdk, 600);
+            if (offline) c.add("-o");
+            Output o = run(c, root, jdk, 600);
             log = o.text;
             if (!Files.exists(out)) continue;
             JsonObject json = JsonParser.parseString(Files.readString(out)).getAsJsonObject();
@@ -112,6 +137,32 @@ public final class Maven {
     }
 
     public record Output(int code, String text) { }
+
+    private static final Pattern TOO_OLD = Pattern.compile("Maven.*requires Java (\\d+)");
+    private volatile int minimum; // Java version Maven itself asked for
+
+    /** JDK to run Maven on: the project's, unless this Maven needs a newer one. */
+    public Path jdk(Path jdk, String mavenVersion) {
+        int min = Math.max(minimum, mavenVersion != null && mavenVersion.startsWith("4.") ? 17 : 0);
+        Jdks.Jdk have = jdk == null ? null : Jdks.read(jdk);
+        if (have == null || have.version() >= min) return jdk;
+        Jdks.Jdk j = Jdks.pick(min);
+        return j == null || j.version() < min ? jdk : j.home();
+    }
+
+    private Output run(List<String> cmd, Path dir, Path jdk, int seconds) throws IOException, InterruptedException {
+        Output o;
+        try {
+            o = exec(cmd, dir, jdk(jdk, null), seconds);
+        } catch (IOException e) {
+            if (cmd.get(0).equals("mvn")) throw new IOException("mvn is not on the PATH, and the project has no working mvnw", e);
+            throw e;
+        }
+        Matcher m = TOO_OLD.matcher(o.text);
+        if (o.code == 0 || !m.find() || Integer.parseInt(m.group(1)) <= minimum) return o;
+        minimum = Integer.parseInt(m.group(1));
+        return exec(cmd, dir, jdk(jdk, null), seconds);
+    }
 
     public static Output exec(List<String> cmd, Path dir, Path jdk, int seconds) throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile()).redirectErrorStream(true);
@@ -132,7 +183,7 @@ public final class Maven {
         try {
             List<String> c = base(root);
             c.addAll(List.of("-B", "-q", "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get", "-Dartifact=" + gav, "-Dtransitive=" + !gav.contains("sources")));
-            Output o = exec(c, root, jdk, 300);
+            Output o = run(c, root, jdk, 300);
             if (o.code != 0) Log.info("fetch " + gav + " failed: " + o.text.lines().limit(5).toList());
             return o.code == 0;
         } catch (IOException e) {

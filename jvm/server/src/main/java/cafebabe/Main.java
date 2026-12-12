@@ -256,7 +256,8 @@ public final class Main {
 
     private JsonObject describe() {
         Project p = engine.project;
-        return J.obj("root", root.toString(), "maven", p.maven, "error", importError, "mvn", maven.base(root), "jdk", builder.jdk == null ? null : J.obj("home", builder.jdk.home().toString(), "version", builder.jdk.full()),
+        return J.obj("root", root.toString(), "maven", p.maven, "error", importError, "mvn", maven.base(root), "mavenVersion", p.json.get("mavenVersion"),
+                "mvnHome", builder.jdk == null ? null : maven.jdk(builder.jdk.home(), J.str(p.json, "mavenVersion")).toString(), "jdk", builder.jdk == null ? null : J.obj("home", builder.jdk.home().toString(), "version", builder.jdk.full()),
                 "profiles", p.json.get("profiles"), "activeProfiles", p.json.get("activeProfiles"),
                 "modules", J.arr(p.modules, m -> J.obj("id", m.ga(), "artifactId", m.artifactId, "version", m.version, "name", J.str(m.json, "name"), "packaging", m.packaging, "dir", m.dir.toString(), "pom", m.pom.toString(), "level", m.level(),
                         "plugins", m.json.get("plugins"), "tree", m.json.get("tree"), "problems", m.json.get("problems"))));

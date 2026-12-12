@@ -60,8 +60,10 @@ end
 function M.build()
   local home = M.java_home()
   if not home then return false, "cafebabe needs a JDK 21 or newer to run its server" end
-  if vim.fn.executable("mvn") == 0 then return false, "cafebabe needs mvn to build its server" end
-  local r = vim.system({ "mvn", "-B", "-q", "-Dmaven.test.skip=true", "package" }, { cwd = M.dir .. "/jvm", env = { JAVA_HOME = home }, text = true }):wait()
+  -- The bundled wrapper downloads Maven where there is none.
+  local mvn = vim.fn.exepath("mvn")
+  if mvn == "" then mvn = M.dir .. (vim.fn.has("win32") == 1 and "/jvm/mvnw.cmd" or "/jvm/mvnw") end
+  local r = vim.system({ mvn, "-B", "-q", "-Dmaven.test.skip=true", "package" }, { cwd = M.dir .. "/jvm", env = { JAVA_HOME = home }, text = true }):wait()
   if r.code ~= 0 then return false, "cafebabe: building the server failed\n" .. (r.stdout or "") .. (r.stderr or "") end
   return true
 end

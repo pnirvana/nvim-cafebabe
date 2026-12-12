@@ -6,7 +6,8 @@ groovy-language-server, no neotest. `nvim-dap` is used as the debugger's front e
 
 ## Install (LazyVim)
 
-Needs Neovim 0.11, JDK 21 or newer for the server (projects can use any JDK from 8), and `mvn`.
+Needs Neovim 0.11 and JDK 21 or newer for the server (projects can use any JDK from 8). `mvn` is only needed for projects
+without a Maven wrapper.
 
 ```lua
 -- ~/.config/nvim/lua/plugins/cafebabe.lua
@@ -25,8 +26,11 @@ return {
 lazy.nvim compiles the server with Maven on install, which downloads its dependencies the first time. Run
 `:Lazy build nvim-cafebabe` to repeat that step, and `:checkhealth cafebabe` if something is off.
 
-**Early version.** So far it has only been tested on macOS (Apple silicon) with Neovim 0.11.6, LazyVim and Maven 3.10.2.
-Other Maven versions, `mvnw`, Linux and Windows are untested.
+**Early version.** So far it has only been tested on macOS (Apple silicon) with Neovim 0.11.6 and LazyVim. Linux and
+Windows are untested. Maven 3.6.3, 3.8, 3.9, 3.10 and 4.0.0-rc-7 work, installed or through `mvnw`.
+
+A project's `mvnw` is preferred over `mvn`, also when it lies in a parent folder of the same Git repository or is not
+marked executable. Opening a project runs its Maven build setup, so only open projects you trust.
 
 ## What it does
 
@@ -125,6 +129,7 @@ format = {
 cd jvm && mvn package                                    # build the server into dist/, run its Spock specs
 nvim --clean --headless -l tests/e2e.lua <path to nvim-dap>   # end-to-end test on testdata/sample
 nvim --clean --headless -l tests/spring.lua             # the same for Spring and Lombok
+nvim --clean --headless -l tests/maven.lua mvnw 3.9.12   # one Maven version; options are listed in the file
 nvim --clean --headless -l tests/indent.lua             # typing Spock code with indented labels
 ```
 
