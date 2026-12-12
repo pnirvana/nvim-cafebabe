@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>cafebabe</groupId><artifactId>cafebabe-parent</artifactId><version>0.1.0</version></parent>
+  <artifactId>maven-ext</artifactId>
+  <properties><maven.compiler.release>8</maven.compiler.release></properties>
+  <dependencies>
+    <dependency><groupId>org.apache.maven</groupId><artifactId>maven-core</artifactId><version>3.9.9</version><scope>provided</scope></dependency>
+  </dependencies>
+  <build>
+    <finalName>maven-ext</finalName>
+    <plugins>
+      <plugin><artifactId>maven-compiler-plugin</artifactId><configuration><compilerArgs><arg>-Xlint:-options</arg></compilerArgs></configuration></plugin>
+      <plugin><artifactId>maven-jar-plugin</artifactId><configuration><outputDirectory>${dist}</outputDirectory></configuration></plugin>
+    </plugins>
+  </build>
+</project>

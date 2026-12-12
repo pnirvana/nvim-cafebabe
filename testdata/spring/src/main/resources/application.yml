@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: shop
+  main:
+    banner-mode: off
+shop:
+  display-name: Corner Shop
+  mode: live
+  timeout: 2s
+  currencies:
+    - EUR
+    - CHF
+  mail:
+    host: mail.example.org
+  limits:
+    max-items: 10
+    max-total: 99.5
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+server:
+  port: 8081

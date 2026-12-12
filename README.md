@@ -1,0 +1,129 @@
+# cafebabe
+
+Java, Groovy, Spock, Maven, Spring and Lombok support for Neovim, built around its own language server. One symbol model covers
+all languages, so navigation, references and renames cross between Java, Groovy and specs. No jdtls, no
+groovy-language-server, no neotest. `nvim-dap` is used as the debugger's front end.
+
+## Install (LazyVim)
+
+Needs Neovim 0.11, JDK 21 or newer for the server (projects can use any JDK from 8), and `mvn`.
+
+```lua
+-- ~/.config/nvim/lua/plugins/cafebabe.lua
+return {
+  {
+    dir = "~/Dev/nvim-cafebabe",
+    name = "nvim-cafebabe",
+    ft = { "java", "groovy", "xml", "yaml", "jproperties" },
+    cmd = "Cafebabe",
+    opts = {},
+  },
+  -- These attach to the same files and would show everything twice.
+  { "nvim-java/nvim-java", enabled = false },
+}
+```
+
+Run `:Lazy build nvim-cafebabe` once to compile the server, and `:checkhealth cafebabe` if something is off.
+
+## What it does
+
+- **Code**: completion with auto-import, diagnostics while typing, go to definition (into library sources, the JDK
+  and decompiled classes), implementations, references, hover, signature help, rename (including Groovy properties
+  and their Java accessors), file renames and moves, call and type hierarchy, semantic highlighting, inlay hints,
+  formatting (Eclipse profiles for Java; aligned data tables for Spock).
+- **Spock**: typed data variables, block labels, mocks and interactions, feature names everywhere.
+- **Lombok**: understood everywhere, Groovy included. Getters, setters, `with` methods, builders and `@Singular`
+  adders lead to their field and are renamed with it. `lombok.config` is respected.
+- **Spring**: completion, documentation, navigation and checks in `application*.yml`/`.properties`, for library
+  properties and your own `@ConfigurationProperties`; `${...}` placeholders in code; warnings for missing or ambiguous
+  beans and wrong path variables; `gI` on an injection point goes to the bean; `gd` on a URL in a test goes to the
+  controller. Renaming a property field updates configuration files and `@Value`.
+- **Actions** (`<leader>ca`): import, organize imports, create class/method/field, implement methods, try/catch and
+  throws, generate constructor/accessors/equals/toString, extract variable/constant/method, inline variable,
+  create test.
+- **Build**: incremental, mixed Java and Groovy, with the project's own Groovy version, into Maven's `target`.
+  Errors go to the quickfix list.
+- **Tests**: JUnit 3 to 6, Spock and TestNG, started without Maven. Live tree, output per test, rerun of exactly what
+  failed, failures as diagnostics, watch mode.
+- **Debug**: main classes and tests; conditions, hit counts and log points; evaluation in Java and Groovy frames;
+  stepping that skips Groovy and Spock internals; hot swap.
+- **Maven**: automatic import, lifecycle/plugins/dependencies/profiles window, goals, completion and navigation in
+  `pom.xml`, adding dependencies from Maven Central.
+
+## Keys
+
+Buffer-local in Java and Groovy files; everything is also under `:Cafebabe <Tab>`. LazyVim's LSP, code action,
+format and debug keys work as usual.
+
+| Key | | Key | |
+|---|---|---|---|
+| `<leader>tr` | run nearest test | `<leader>jb` / `jB` | build module / rebuild all |
+| `<leader>tt` | run file | `<leader>jr` / `jd` | run / debug main class |
+| `<leader>tT` / `tp` | run module / package | `<leader>jl` / `js` | run last / stop |
+| `<leader>tl` / `tf` | run last / failed | `<leader>jh` | hot swap while debugging |
+| `<leader>td` | debug nearest | `<leader>jt` / `jT` | go to / create test |
+| `<leader>ts` / `to` | test window / output | `<leader>jo` / `jg` / `ji` | organize imports / generate / implement |
+| `<leader>tS` / `tw` | stop / watch | `<leader>jm` / `jR` | Maven window / reload project |
+| `<leader>je` | Spring endpoints | `<leader>jn` | Spring beans |
+| | | visual `<leader>jv` `jc` `jm` | extract variable, constant, method |
+
+`g?` lists the keys of the test and Maven windows.
+
+## Status
+
+lualine shows the server's state in Java, Groovy, `pom.xml` and Spring configuration files: `✓ cafebabe` when ready, a
+spinner while it starts, imports, builds or takes longer than half a second to answer, and `✗`/`○` with the reason when
+it stopped or is not attached. `:Cafebabe status` explains it. Set `statusline = false` to leave lualine alone; for other
+statuslines use `require("cafebabe").status()`.
+
+## Configuration
+
+Defaults are in [`lua/cafebabe/config.lua`](lua/cafebabe/config.lua). Most useful:
+
+```lua
+opts = {
+  jdk = "/path/to/jdk",          -- otherwise JAVA_HOME or the installed JDK closest to the project's level
+  format = { profile = vim.fn.stdpath("config") .. "/code-styles/eclipse-java-formatter.xml", profile_name = "Default" },
+  build = { on_save = true },    -- compile on save, and hot swap during a debug session
+  test = { open = "always" },    -- "failure" (default) or "never"
+  diagnostics = { groovy_unresolved = "warn" }, -- names Groovy may only resolve at run time
+}
+```
+
+Library sources are downloaded from your Maven repositories on first navigation (`maven.download_sources = false`
+turns that off), and `:Cafebabe add-dependency` sends your search text to Maven Central.
+
+Groovy formatting has its own options, shown with their defaults:
+
+```lua
+format = {
+  groovy = {
+    indent_labels = false, -- true indents code below given:, when:, then:, ... (also while typing)
+    align_tables = true,   -- line up the columns of data tables
+    indent_size = nil,     -- default: the buffer's shiftwidth
+  },
+}
+```
+
+## Limits
+
+- Spring is read from annotations in your sources. Beans from libraries, XML or functional registration, WebFlux router
+  functions, SpEL and AOP pointcuts are not analysed. `diagnostics.spring = false` turns the checks off.
+- Renames don't reach JSON field names or untyped maps, which may matter for classes used as request bodies.
+- Gradle and Kotlin are not supported.
+- Groovy is dynamic: names that can't be resolved statically are reported as information, not as errors.
+- The built-in compiler runs no Maven plugins. Run `mvn generate-sources` once for generated code; output in
+  `target/generated-sources` is picked up.
+- Hot swap can only replace method bodies, a limit of the JVM.
+
+## Development
+
+```
+cd jvm && mvn package                                    # build the server into dist/, run its Spock specs
+nvim --clean --headless -l tests/e2e.lua <path to nvim-dap>   # end-to-end test on testdata/sample
+nvim --clean --headless -l tests/spring.lua             # the same for Spring and Lombok
+nvim --clean --headless -l tests/indent.lua             # typing Spock code with indented labels
+```
+
+`jvm/server` is the language server, test/run service and debug adapter; `jvm/runner` runs inside the project's JVM
+(compiler and test launcher, Java 8 bytecode); `jvm/maven-ext` exports the project model from a real Maven run.

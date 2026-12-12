@@ -1,0 +1,206 @@
+package cafebabe;
+
+import cafebabe.Project.Scope;
+import cafebabe.groovy.GroovyAnalyzer;
+import cafebabe.java.*;
+
+import org.jetbrains.java.decompiler.main.decompiler.BaseDecompiler;
+import org.jetbrains.java.decompiler.main.extern.*;
+
+import java.io.*;
+import java.lang.module.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.jar.Manifest;
+import java.util.zip.*;
+
+/** Classes outside the project: name index, attached sources and decompilation. */
+public final class Library {
+    private final Path cache;
+    private final Map<Path, Set<String>> classes = new ConcurrentHashMap<>();
+    private volatile Map<String, String> jdkClasses;
+    private final Map<Path, Map<String, String>> jdkSources = new ConcurrentHashMap<>();
+    private final Map<Path, List<Decl>> decls = new ConcurrentHashMap<>();
+    /** Extracted library file to the scope it was opened from, so it can be analysed too. */
+    public final Map<Path, Scope> origins = new ConcurrentHashMap<>();
+    public volatile Path jdk = Path.of(System.getProperty("java.home"));
+    public java.util.function.BiConsumer<Scope, Project.Dep> missingSources = (s, d) -> { };
+
+    public Library(Path cache) { this.cache = cache.resolve("library"); }
+
+    public boolean contains(Path p) { return p.startsWith(cache); }
+
+    /** Binary names of classes in a jar, excluding anonymous and synthetic ones. */
+    public Set<String> classes(Path jar) {
+        return classes.computeIfAbsent(jar, j -> {
+            Set<String> out = new LinkedHashSet<>();
+            if (!Files.isRegularFile(j)) return out;
+            try (ZipFile z = new ZipFile(j.toFile())) {
+                for (var e = z.entries(); e.hasMoreElements(); ) {
+                    String n = e.nextElement().getName();
+                    if (!n.endsWith(".class") || n.startsWith("META-INF/") || n.endsWith("-info.class") || n.matches(".*\\$\\d.*")) continue;
+                    out.add(n.substring(0, n.length() - 6).replace('/', '.'));
+                }
+            } catch (IOException e) {
+                Log.info("cannot read " + j + ": " + e);
+            }
+            return out;
+        });
+    }
+
+    /** Exported JDK class names to their module. */
+    public Map<String, String> jdk() {
+        if (jdkClasses == null) synchronized (this) {
+            if (jdkClasses != null) return jdkClasses;
+            Map<String, String> out = new LinkedHashMap<>();
+            for (ModuleReference r : ModuleFinder.ofSystem().findAll()) {
+                Set<String> exported = new HashSet<>();
+                for (ModuleDescriptor.Exports x : r.descriptor().exports()) if (!x.isQualified()) exported.add(x.source());
+                String m = r.descriptor().name();
+                if (!m.startsWith("java.") && !m.startsWith("jdk.h")) continue;
+                try (ModuleReader rd = r.open()) {
+                    rd.list().forEach(n -> {
+                        if (!n.endsWith(".class") || n.endsWith("-info.class") || n.matches(".*\\$\\d.*")) return;
+                        String c = n.substring(0, n.length() - 6).replace('/', '.');
+                        if (exported.contains(c.substring(0, Math.max(0, c.lastIndexOf('.'))))) out.put(c, m);
+                    });
+                } catch (IOException ignored) { }
+            }
+            jdkClasses = out;
+        }
+        return jdkClasses;
+    }
+
+    private final Map<Scope, Map<String, List<String>>> byName = new ConcurrentHashMap<>();
+
+    public void reset() { byName.clear(); }
+
+    /** Simple name to fully qualified binary names, over the JDK and the scope's jars. */
+    public Map<String, List<String>> names(Scope s) {
+        return byName.computeIfAbsent(s, k -> {
+            Map<String, List<String>> out = new HashMap<>();
+            for (String c : jdk().keySet()) out.computeIfAbsent(Sym.simple(c), n -> new ArrayList<>(1)).add(c);
+            for (Path j : k.jars()) for (String c : classes(j)) out.computeIfAbsent(Sym.simple(c), n -> new ArrayList<>(1)).add(c);
+            return out;
+        });
+    }
+
+    private static String top(String fqn) {
+        int d = fqn.indexOf('$', fqn.lastIndexOf('.') + 2);
+        return d > 0 ? fqn.substring(0, d) : fqn;
+    }
+
+    /** A readable source file for the type, extracted from a sources archive or decompiled. */
+    public Path source(Scope scope, String fqn) {
+        String top = top(fqn), rel = top.replace('.', '/');
+        try {
+            for (Path jar : scope == null ? List.<Path>of() : scope.jars()) {
+                if (!classes(jar).contains(top)) continue;
+                String id = jar.getFileName().toString().replaceAll("\\.jar$", "");
+                Path dir = cache.resolve(id);
+                Path src = jar.resolveSibling(id + "-sources.jar");
+                if (Files.exists(src)) {
+                    for (String ext : new String[] {".java", ".groovy"}) {
+                        Path out = dir.resolve(rel + ext);
+                        if (Files.exists(out) || extract(src, rel + ext, out)) return known(out, scope);
+                    }
+                } else {
+                    for (Project.Dep d : scope.module.deps) if (jar.equals(d.file())) missingSources.accept(scope, d);
+                }
+                Path out = cache.resolve(id + "-decompiled").resolve(rel + ".java");
+                if (Files.exists(out) || decompile(jar, rel, out)) return known(out, scope);
+                return null;
+            }
+            for (Path home : List.of(jdk, Path.of(System.getProperty("java.home")))) {
+                Path zip = home.resolve("lib/src.zip");
+                if (!Files.exists(zip)) continue;
+                String entry = jdkSources.computeIfAbsent(zip, Library::index).get(rel + ".java");
+                if (entry == null) continue;
+                Path out = cache.resolve("jdk-" + home.toString().replaceAll("[^\\w.@-]+", "_")).resolve(entry);
+                if (Files.exists(out) || extract(zip, entry, out)) return known(out, scope);
+            }
+        } catch (IOException | RuntimeException e) {
+            Log.warn("source of " + fqn, e);
+        }
+        return null;
+    }
+
+    private Path known(Path p, Scope s) { origins.put(p, s); return p; }
+
+    private static Map<String, String> index(Path zip) {
+        Map<String, String> out = new HashMap<>();
+        try (ZipFile z = new ZipFile(zip.toFile())) {
+            for (var e = z.entries(); e.hasMoreElements(); ) {
+                String n = e.nextElement().getName();
+                // Either "java.base/java/..." or, before JDK 9, "java/...".
+                int i = n.indexOf('/');
+                if (n.endsWith(".java")) { out.put(n, n); if (i > 0 && n.substring(0, i).contains(".")) out.putIfAbsent(n.substring(i + 1), n); }
+            }
+        } catch (IOException ignored) { }
+        return out;
+    }
+
+    private static boolean extract(Path zip, String entry, Path out) throws IOException {
+        try (ZipFile z = new ZipFile(zip.toFile())) {
+            ZipEntry e = z.getEntry(entry);
+            if (e == null) return false;
+            write(out, z.getInputStream(e).readAllBytes());
+            return true;
+        }
+    }
+
+    private static void write(Path out, byte[] b) throws IOException {
+        Files.createDirectories(out.getParent());
+        Files.write(out, b);
+        out.toFile().setWritable(false);
+    }
+
+    private boolean decompile(Path jar, String rel, Path out) throws IOException {
+        Path dir = Files.createTempDirectory("cafebabe-decompile");
+        String[] result = {null};
+        try {
+            try (ZipFile z = new ZipFile(jar.toFile())) {
+                for (var e = z.entries(); e.hasMoreElements(); ) {
+                    ZipEntry x = e.nextElement();
+                    if (!x.getName().equals(rel + ".class") && !(x.getName().startsWith(rel + "$") && x.getName().endsWith(".class"))) continue;
+                    Path f = dir.resolve(x.getName()).normalize();
+                    if (!f.startsWith(dir)) continue;
+                    Files.createDirectories(f.getParent());
+                    Files.write(f, z.getInputStream(x).readAllBytes());
+                }
+            }
+            IResultSaver saver = new IResultSaver() {
+                @Override public void saveFolder(String p) { }
+                @Override public void copyFile(String s, String p, String e) { }
+                @Override public void saveClassFile(String p, String q, String e, String content, int[] m) { if (q.equals(rel)) result[0] = content; }
+                @Override public void createArchive(String p, String a, Manifest m) { }
+                @Override public void saveDirEntry(String p, String a, String e) { }
+                @Override public void copyEntry(String s, String p, String a, String e) { }
+                @Override public void saveClassEntry(String p, String a, String q, String e, String content) { if (q.equals(rel)) result[0] = content; }
+                @Override public void closeArchive(String p, String a) { }
+            };
+            BaseDecompiler d = new BaseDecompiler(saver, new HashMap<>(Map.of(IFernflowerPreferences.INDENT_STRING, "    ")), IFernflowerLogger.NO_OP);
+            d.addSource(dir.toFile());
+            d.addLibrary(jar.toFile());
+            d.decompileContext();
+        } finally {
+            try (var s = Files.walk(dir)) { s.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete()); }
+        }
+        if (result[0] == null) return false;
+        write(out, ("// Decompiled from " + jar.getFileName() + " - no sources attached\n" + result[0]).getBytes(StandardCharsets.UTF_8));
+        return true;
+    }
+
+    public List<Decl> decls(Path file) {
+        return decls.computeIfAbsent(file, f -> {
+            try {
+                String s = Files.readString(f);
+                return f.toString().endsWith(".groovy") ? GroovyAnalyzer.decls(f.toString(), s) : JavaDecls.of(JavaAnalyzer.parse(f.getFileName().toString(), s));
+            } catch (IOException e) {
+                return List.of();
+            }
+        });
+    }
+}

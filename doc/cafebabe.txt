@@ -1,0 +1,36 @@
+*cafebabe.txt*  Java, Groovy, Spock, Maven, Spring and Lombok
+
+SETUP                                                        *cafebabe-setup*
+>lua
+    require("cafebabe").setup({})
+<
+Options and their defaults are in lua/cafebabe/config.lua. See README.md for a
+lazy.nvim spec.
+
+COMMANDS                                                         *:Cafebabe*
+
+:Cafebabe build | build-all | rebuild     compile module, all, from scratch
+:Cafebabe run [args] | debug [args]       start a main class
+:Cafebabe rerun | stop | hotswap
+:Cafebabe test [what]                     nearest, file, package, all, last, failed
+:Cafebabe debug-test [what]
+:Cafebabe tests | watch                   test window, rerun on save
+:Cafebabe goto-test | create-test
+:Cafebabe maven | mvn {goals}             Maven window, run goals
+:Cafebabe add-dependency [query]          search Maven Central
+:Cafebabe endpoints | beans               pick a Spring endpoint or bean
+:Cafebabe status                          what the server is doing
+:Cafebabe reload | restart | log
+:Cafebabe organize-imports | copy-reference
+
+KEYMAPS                                                   *cafebabe-keymaps*
+
+Buffer-local under <leader>t (tests) and <leader>j (everything else); listed in
+README.md. Set `keymaps = false` to define your own.
+
+EVENTS                                                     *cafebabe-events*
+
+User CafebabeProject    a project was imported; data is its description
+User CafebabeTestDone   data = { passed, failed, skipped }
+
+vim:tw=78:ft=help:norl:

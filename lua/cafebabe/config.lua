@@ -1,0 +1,60 @@
+local M = {}
+
+---@class cafebabe.Config
+M.defaults = {
+  --- JDK used for the project (compiling, running, Maven). Default: $JAVA_HOME when new enough, otherwise the
+  --- closest installed JDK to the project's language level.
+  jdk = nil, ---@type string?
+  server = {
+    java_home = nil, ---@type string? JDK 21+ that runs the language server itself
+    jvm_args = { "-Xmx2g" },
+  },
+  maven = {
+    command = nil, ---@type string? default: ./mvnw when present, else mvn
+    profiles = {}, ---@type string[]
+    auto_import = true, -- re-import when a pom.xml changes
+    download_sources = true, -- fetch library sources on first navigation
+  },
+  format = {
+    --- Eclipse formatter profile for Java, e.g. vim.fn.stdpath("config") .. "/code-styles/eclipse.xml"
+    profile = nil, ---@type string?
+    profile_name = nil, ---@type string?
+    line_length = 120,
+    groovy = {
+      indent_labels = false, -- indent code below Spock labels (given:, when:, then:, ...)
+      align_tables = true, -- line up the columns of data tables
+      indent_size = nil, ---@type integer? default: the buffer's shiftwidth
+    },
+  },
+  diagnostics = {
+    --- Names Groovy can only resolve at run time: "error" | "warn" | "info" | "hint" | "off"
+    groovy_unresolved = "info",
+    --- Missing or ambiguous beans, unknown configuration properties, wrong path variables
+    spring = true,
+  },
+  build = {
+    on_save = false, -- compile the module (and hot swap while debugging) whenever a file is written
+  },
+  test = {
+    open = "failure", ---@type "always"|"failure"|"never" when to show the test window
+    signs = true,
+    jvm_args = {}, ---@type string[]
+    height = 15,
+  },
+  run = { height = 15 },
+  templates = true, -- fill new, empty .java and .groovy files
+  statusline = true, -- show the server state in lualine; elsewhere use require("cafebabe").status()
+  keymaps = true, -- buffer-local; see :h cafebabe-keymaps
+  icons = {
+    run = "▷", running = "◌", passed = "✓", failed = "✗", skipped = "○",
+    open = "▾", closed = "▸",
+  },
+}
+
+M.options = vim.deepcopy(M.defaults)
+
+function M.setup(opts)
+  M.options = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts or {})
+end
+
+return setmetatable(M, { __index = function(_, k) return M.options[k] end })

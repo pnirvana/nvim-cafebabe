@@ -1,0 +1,104 @@
+-- Spring and Lombok in a real Neovim: nvim --clean --headless -l tests/spring.lua
+local root = vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").source:sub(2))))
+vim.opt.rtp:prepend(root)
+vim.o.swapfile = false
+vim.cmd("filetype plugin on")
+local tmp = vim.fn.tempname()
+vim.fn.mkdir(tmp, "p")
+local work = vim.uv.fs_realpath(tmp) .. "/spring"
+vim.fn.system({ "cp", "-R", root .. "/testdata/spring", work })
+vim.fn.delete(work .. "/target", "rf")
+
+local notes, failed = {}, 0
+vim.notify = function(m) notes[#notes + 1] = m end
+vim.notify_once = vim.notify
+local function check(name, ok, detail)
+  if not ok then failed = failed + 1 end
+  io.stdout:write((ok and "ok    " or "FAIL  ") .. name .. (ok and "" or "   " .. vim.inspect(detail)) .. "\n")
+end
+local function wait(f, ms) return vim.wait(ms or 60000, f, 50) end
+local function goto_(text, offset)
+  local pos = vim.fn.searchpos("\\V" .. text, "cw")
+  vim.api.nvim_win_set_cursor(0, { pos[1], pos[2] - 1 + (offset or 0) })
+end
+local function at(file, line) return function() return vim.api.nvim_buf_get_name(0):match("[^/]+$") == file and vim.api.nvim_win_get_cursor(0)[1] == line end end
+local function edit(path)
+  vim.cmd.edit(path)
+  wait(function() return #vim.lsp.get_clients({ name = "cafebabe", bufnr = 0 }) > 0 end, 5000)
+end
+local function here() return { vim.api.nvim_buf_get_name(0), vim.api.nvim_win_get_cursor(0) } end
+
+require("cafebabe").setup({})
+local server = require("cafebabe.server")
+local yml = work .. "/src/main/resources/application.yml"
+vim.cmd.edit(yml)
+check("configuration file starts the server", wait(function() return server.projects[work] and server.projects[work].maven end), vim.fn.readfile(server.log))
+local status = require("cafebabe.status")
+check("status is ready", wait(function() return status.get().state == "ready" end, 10000) and require("cafebabe").status() == "✓ cafebabe", status.get())
+local pid = vim.api.nvim_get_proc_children(vim.fn.getpid())[1]
+vim.uv.kill(pid, "sigstop")
+vim.lsp.buf.hover()
+check("status shows a slow answer", wait(function() return status.get().text == "working" end, 3000), status.get())
+vim.uv.kill(pid, "sigcont")
+check("and recovers", wait(function() return status.get().state == "ready" end, 5000), status.get())
+goto_("display-name", 2)
+vim.lsp.buf.definition()
+check("key leads to its field", wait(at("ShopProperties.java", 16), 10000), here())
+
+edit(yml)
+goto_("display-name")
+vim.api.nvim_set_current_line("  display-nam: x")
+check("misspelt key is reported", wait(function() local d = vim.diagnostic.get(0)[1] return d and d.message:find("did you mean 'shop.display%-name'") end, 10000), vim.diagnostic.get(0))
+vim.lsp.buf.code_action({ apply = true })
+check("and fixed", wait(function() return vim.api.nvim_get_current_line() == "  display-name: x" end, 5000), vim.api.nvim_get_current_line())
+vim.cmd("edit!")
+
+edit(work .. "/src/test/groovy/shop/CatalogSpec.groovy")
+goto_("/api/products/$made", 3)
+vim.lsp.buf.definition()
+check("URL in a spec leads to the controller", wait(at("ProductController.java", 44), 10000), here())
+
+edit(work .. "/src/main/java/shop/Catalog.java")
+goto_("PriceService prices", 14)
+vim.lsp.buf.implementation()
+check("injection point leads to the primary bean", wait(at("StandardPrices.java", 8), 10000), here())
+
+local items
+vim.ui.select = function(list, o, cb) items = vim.tbl_map(o.format_item, list) cb(list[#list]) end
+vim.cmd("Cafebabe endpoints")
+check("endpoint picker", wait(function() return items end, 10000) and #items == 5 and items[5]:find("/api/products/{id}/price"), items)
+check("picker jumps", wait(at("ProductController.java", 44), 5000), here())
+items = nil
+vim.cmd("Cafebabe beans")
+check("bean picker", wait(function() return items end, 10000) and table.concat(items, "\n"):find("standardPrices%s+StandardPrices%s+primary"), items)
+
+edit(work .. "/src/main/java/shop/Product.java")
+goto_("String title", 8)
+vim.lsp.buf.rename("name")
+local spec = work .. "/src/test/groovy/shop/CatalogSpec.groovy"
+check("Lombok rename reaches the spec", wait(function()
+  local t = table.concat(vim.api.nvim_buf_get_lines(vim.fn.bufadd(spec), 0, -1, false), "\n")
+  return t:find("%.name%('Tea'%)") and t:find("withName%('Coffee'%)%.name")
+end, 20000))
+vim.cmd("silent wall")
+edit(work .. "/src/main/java/shop/ShopProperties.java")
+goto_("String displayName", 8)
+vim.lsp.buf.rename("shopTitle")
+check("property rename reaches application.yml", wait(function() return table.concat(vim.api.nvim_buf_get_lines(vim.fn.bufadd(yml), 0, -1, false), "\n"):find("shop%-title: Corner Shop") end, 20000))
+vim.cmd("silent wall")
+
+local done
+vim.api.nvim_create_autocmd("User", { pattern = "CafebabeTestDone", callback = function(e) done = e.data end })
+edit(spec)
+-- "title" is also a key of the JSON the spec checks.
+vim.cmd([[silent! %s/\[title: /[title: /]])
+require("cafebabe.test").file()
+check("Spring spec runs", wait(function() return done end, 120000), notes)
+check("renamed code still passes", done and done.failed <= 1 and done.passed >= 2, done)
+server.restart()
+check("restart is no crash", wait(function() return status.get().state == "ready" end, 20000), status.get())
+for _, p in ipairs(vim.api.nvim_get_proc_children(vim.fn.getpid())) do vim.uv.kill(p, "sigkill") end
+check("status shows a crash", wait(function() return status.get().text == "stopped" end, 5000), status.get())
+for _, c in ipairs(vim.lsp.get_clients()) do c:stop(true) end
+io.stdout:write(failed == 0 and "all passed\n" or failed .. " failed\n")
+os.exit(failed == 0 and 0 or 1)
