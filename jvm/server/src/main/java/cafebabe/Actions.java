@@ -83,6 +83,7 @@ public final class Actions {
                 }
                 out.add(createClass(s, n));
             }
+            if (code.equals(Loggers.CODE)) for (Finding.Fix f : Loggers.fixes(engine, s, at)) if (done.add(f.title())) out.add(action(f.title(), "quickfix", s, edits(s, f)));
             Finding.Fix missing = new Syntax(s).fix(code, msg, at);
             if (missing != null && done.add(missing.toString())) {
                 JsonObject x = action(missing.title(), "quickfix", s, edits(s, missing));

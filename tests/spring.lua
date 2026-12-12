@@ -87,6 +87,24 @@ check("only that one", #vim.tbl_filter(function(d) return d.code == "SpringJavaI
 goto_('"shop.display-name"', 3)
 vim.lsp.buf.code_action({ apply = true, filter = function(a) return a.title:find("^Change to") end })
 check("@Value gets its placeholder", wait(function() return vim.api.nvim_get_current_line():find('"${shop.display-name}"', 1, true) end, 5000), vim.api.nvim_get_current_line())
+vim.api.nvim_buf_set_lines(0, 6, 8, false, { "import lombok.extern.log4j.Log4j;", "", "@Log4j", "@Service" })
+check("@Log4j without its library is explained", wait(function() for _, d in ipairs(vim.diagnostic.get(0)) do if d.message:find("needs Log4j 1.x", 1, true) then return true end end end, 10000), vim.diagnostic.get(0))
+check("once", #vim.tbl_filter(function(d) return d.message:find("log4j does not exist", 1, true) end, vim.diagnostic.get(0)) == 0, vim.diagnostic.get(0))
+goto_("@Log4j")
+local offered
+vim.lsp.buf.code_action({ apply = true, filter = function(a) if a.title:find("^Use @") then offered = (offered or "") .. a.title .. ";" end return a.title:find("^Use @Slf4j") end })
+check("and replaced", wait(function() return table.concat(vim.api.nvim_buf_get_lines(0, 0, 12, false), "\n"):find("import lombok.extern.slf4j.Slf4j;\n\n@Slf4j\n", 1, true) end, 5000), { offered, vim.api.nvim_buf_get_lines(0, 0, 12, false) })
+goto_("template) { }", 12)
+vim.api.nvim_buf_set_lines(0, vim.fn.line("$") - 1, -1, false, { "    void run() {", "        log.de", "    }", "}" })
+local labels = {}
+for _, r in pairs(vim.lsp.buf_request_sync(0, "textDocument/completion", { textDocument = { uri = vim.uri_from_bufnr(0) }, position = { line = vim.fn.line("$") - 3, character = 14 } }, 10000) or {}) do
+  for _, i in ipairs(r.result and r.result.items or {}) do labels[i.label] = true end
+end
+check("generated logger is completed", labels.debug, labels)
+vim.cmd("edit!")
+wait(function() return found("SpringJavaInjectionPointsAutowiringInspection") end, 10000)
+goto_('"shop.display-name"', 3)
+vim.cmd([[silent! %s/"shop.display-name"/"${shop.display-name}"/]])
 goto_("template) { }", 12)
 vim.api.nvim_set_current_line("    int one = 1")
 check("missing semicolon is reported", wait(function() local d = vim.diagnostic.get(0)[1] return d and d.message:find("';' expected", 1, true) end, 10000), vim.diagnostic.get(0))

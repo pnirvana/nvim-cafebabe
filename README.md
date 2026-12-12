@@ -41,6 +41,7 @@ marked executable. Opening a project runs its Maven build setup, so only open pr
 - **Spock**: typed data variables, block labels, mocks and interactions, feature names everywhere.
 - **Lombok**: understood everywhere, Groovy included. Getters, setters, `with` methods, builders and `@Singular`
   adders lead to their field and are renamed with it. `lombok.config` is respected.
+  A logger annotation whose library is missing is reported, with the ones that would work as fixes.
 - **Spring**: completion, documentation, navigation and checks in `application*.yml`/`.properties`, for library
   properties and your own `@ConfigurationProperties`; `${...}` placeholders in code; warnings for missing or ambiguous
   beans and wrong path variables; `gI` on an injection point goes to the bean; `gd` on a URL in a test goes to the

@@ -518,6 +518,7 @@ public final class Engine implements JavaCompletion.Types {
             }
             out.add(d);
         }
+        Loggers.diagnostics(this, s, out);
         out.addAll(spring.diagnostics(s));
         out.addAll(inspections.diagnostics(s));
         Set<String> used = used(s);
