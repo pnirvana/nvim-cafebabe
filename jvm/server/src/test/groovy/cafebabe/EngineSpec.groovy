@@ -131,6 +131,28 @@ class EngineSpec extends Specification {
         'Groovy' | 'src/main/groovy/C.groovy' | 'class C { void f() {\n [1, 2].colle¦\n } }'                             || ['collect', 'collectEntries']
     }
 
+    def "completes the expression #typed before a line of #file"() {
+        given:
+        def at = project((file): text)
+        def s = source(file), before = s.text
+
+        when:
+        def items = engine.completeExpression(s, before.line(at[file]), typed, typed.length()).collect { it.asJsonObject.get('word').asString }
+
+        then:
+        items.containsAll(expected)
+        !items.any { it in absent }
+        s.text.is(before)
+
+        where:
+        typed           | file                       | text                                                                                              || expected        | absent
+        'l.get(0).sub'  | 'src/main/java/A.java'     | 'import java.util.*;\nclass A { void f(List<String> l) {\n  int x = 1;\n  ¦x++;\n } }'                || ['substring(']  | ['var', 'sout']
+        'l.isE'         | 'src/main/java/B.java'     | 'import java.util.*;\nclass B { int f(List<String> l) {\n  return Math.max(1,\n   ¦l.size());\n } }' || ['isEmpty()']   | []
+        'na'            | 'src/main/java/C.java'     | 'class C { String name; int f(int nado) {\n  ¦return 1;\n } }'                                     || ['name', 'nado'] | []
+        'l.first().toU' | 'src/main/groovy/D.groovy' | 'class D { def f() {\n  def l = ["a"]\n  ¦l.size()\n } }'                                          || ['toUpperCase()'] | ['assert']
+        'l.si'          | 'src/main/groovy/E.groovy' | 'class E { def f() {\n  def l = ["a"]\n  l.collect { it }\n   ¦.size()\n } }'                      || ['size()']      | []
+    }
+
     def "offers Spock snippets in a class body, labels indented: #indent"() {
         given:
         def file = 'src/test/groovy/ASpec.groovy'

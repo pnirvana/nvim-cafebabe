@@ -121,14 +121,21 @@ check("parameters are found", values():find(first - 2 .. ":args = ", 1, true), v
 
 -- Change a value, watch another
 on("right", "total = ")
-local input = vim.ui.input
-vim.ui.input = function(_, cb) cb("1 + 1") end
+local E = require("cafebabe.expression")
+local ask = E.ask
+E.ask = function(_, cb) cb("1 + 1") end
 press("e")
 check("value changes", wait(function() return text("vars"):find("total = 2", 1, true) end, 10000), { text("vars"), notes })
 check("and is marked", wait(function() return values(vim.fn.bufnr(main)):find("total = 2", 1, true) end, 5000), values(vim.fn.bufnr(main)))
-vim.ui.input = input
+E.ask = ask
 D.watch("checkout.items.size() * 10")
 check("watch", wait(function() return text("vars"):find("▾ Watches\n%s+checkout.items.size%(%) %* 10 = 20") end, 10000), text("vars"))
+local shown
+E.ask = function(o, cb) shown = o cb("checkout.items.size() * 20") end
+on("right", "%* 10 = 20")
+press("e")
+check("e changes the expression of a watch", wait(function() return text("vars"):find("size%(%) %* 20 = 40") and not text("vars"):find("* 10", 1, true) end, 10000) and shown.default == "checkout.items.size() * 10", { shown, text("vars") })
+E.ask = ask
 on("right", "checkout = ")
 press("<cr>")
 check("object unfolds", wait(function() return text("vars"):find("▸ items = ArrayList (2)", 1, true) end, 10000), text("vars"))
@@ -139,10 +146,10 @@ on("right", "%[0%] = ")
 press("<cr>")
 wait(function() return text("vars"):find("discounted = false", 1, true) end, 10000)
 on("right", "discounted = false")
-vim.ui.input = function(_, cb) cb("true") end
+E.ask = function(_, cb) cb("true") end
 press("e")
 check("field of an element changes, the tree stays unfolded", wait(function() return text("vars"):find("        discounted = true", 1, true) end, 10000), { text("vars"), notes })
-vim.ui.input = input
+E.ask = ask
 
 -- Breakpoints: switch off, list, form
 vim.api.nvim_set_current_win(vim.fn.win_findbuf(vim.fn.bufnr(main))[1])

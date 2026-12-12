@@ -706,6 +706,57 @@ public final class Engine implements JavaCompletion.Types {
         return J.obj("isIncomplete", more || it.incomplete, "items", J.arr(more ? it.list.subList(0, 300) : it.list));
     }
 
+    private static final Set<Integer> IN_EXPRESSIONS = Set.of(Items.METHOD, Items.FIELD, Items.VARIABLE, Items.CLASS, Items.INTERFACE, Items.PROPERTY, Items.ENUM, Items.ENUM_MEMBER, Items.CONSTANT);
+    private static final Set<String> LITERALS = Set.of("this", "true", "false", "null", "new", "instanceof", "class", "super");
+
+    /** Completion in an expression that is not part of the file, as if it stood before a line of it: [{word, label, kind, type}]. */
+    public JsonArray completeExpression(Source s, int line, String expr, int col) {
+        Text old = s.text;
+        int at = old.lineStart(statement(old, Math.clamp(line, 0, old.lineCount() - 1), s.groovy));
+        boolean parens = col < expr.length() && expr.charAt(col) == '(';
+        JsonArray out = new JsonArray();
+        try {
+            // The rest of the expression does not matter, and half-typed it would only confuse the parser.
+            s.text = new Text(old.s.substring(0, at) + expr.substring(0, col) + "\n" + old.s.substring(at));
+            Items it = s.groovy ? groovyCompletion.complete(s, at + col) : javaCompletion.complete(s, at + col);
+            it.list.sort(Comparator.comparing(o -> J.str(o, "sortText")));
+            for (JsonObject o : it.list) {
+                int kind = J.num(o, "kind", 0);
+                String name = J.str(o, "label"), params = J.str(J.sub(o, "labelDetails"), "detail", "");
+                // A class without import could not be evaluated.
+                if (o.has("additionalTextEdits") || !IN_EXPRESSIONS.contains(kind) && !LITERALS.contains(name) || out.size() >= 200) continue;
+                boolean call = kind == Items.METHOD;
+                out.add(J.obj("word", call && !parens ? name + (params.matches("\\(\\s*\\)|") ? "()" : "(") : name, "label", call ? name + params : name, "kind", kind, "type", J.str(J.sub(o, "labelDetails"), "description")));
+            }
+        } finally {
+            s.text = old;
+        }
+        return out;
+    }
+
+    /** The line where the statement around a line starts. */
+    private static int statement(Text t, int line, boolean groovy) {
+        List<Lexer.Token> ts = Lexer.lex(t.s, groovy).stream().filter(x -> x.type() != Lexer.T.NL && x.type() != Lexer.T.COMMENT).toList();
+        for (; line > 0; line--) {
+            Lexer.Token before = null, first = null;
+            int depth = 0;
+            Deque<Integer> open = new ArrayDeque<>();
+            for (Lexer.Token x : ts) {
+                if (x.start() >= t.lineStart(line)) { first = x; break; }
+                before = x;
+                if (x.is("{")) { open.push(depth); depth = 0; }
+                else if (x.is("}")) depth = open.isEmpty() ? 0 : open.pop();
+                else if (x.is("(") || x.is("[")) depth++;
+                else if (x.is(")") || x.is("]")) depth--;
+            }
+            if (before == null || before.is("{") || before.is("}") || before.is(";") || before.is(":")) return line;
+            if (!groovy || depth > 0) continue;
+            boolean goesOn = first != null && (first.is(".") || first.is("?.") || first.is("?") || first.is(")")) || before.type() == Lexer.T.OP && !before.is(")") && !before.is("]") && !before.is("->") && !before.is("++") && !before.is("--");
+            if (!goesOn) return line;
+        }
+        return line;
+    }
+
     public JsonObject resolveItem(JsonObject item) {
         JsonObject d = J.sub(item, "data");
         if (!d.has("k")) return item;

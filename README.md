@@ -113,8 +113,9 @@ In the code, while paused:
 Your own mappings return as soon as the program continues. `debug = { keys = false }` keeps only the F keys.
 
 In the panel, `1` `2` `3` switch between Debugger, Console and Breakpoints. Moving through the frames shows the code and
-variables of each; library frames are folded. In the variables, Enter unfolds, `e` changes a value, `w` and `a` add
-watches, `x` removes one. `t` shows another thread, `R` runs a frame again. The list of breakpoints switches them on and
+variables of each; library frames are folded. In the variables, Enter unfolds, `e` changes a value or the
+expression of a watch, `w` and `a` add watches, `x` removes one. Expressions are completed while you type them; Tab goes
+through the list. `t` shows another thread, `R` runs a frame again. The list of breakpoints switches them on and
 off with Space, edits with `e` and deletes with `dd`; it also has the caught and uncaught exceptions.
 
 Stopped in a Spock feature, the title shows the row of the data table. A main class keeps its terminal as console, so

@@ -299,11 +299,23 @@ local function whole(n)
   vim.lsp.util.open_floating_preview(vim.split(text, "\n"), "text", { border = "rounded", title = " " .. n.name .. " ", max_width = math.floor(vim.o.columns * 0.8), max_height = math.floor(vim.o.lines * 0.6) })
 end
 
+--- Where an expression belongs to: the selected frame, or the cursor in the code while nothing is paused.
+local function place()
+  local f = state.paused and state.session.current_frame
+  if not f then
+    local w = ui.code_window()
+    return w and { path = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)), line = vim.api.nvim_win_get_cursor(w)[1] }
+  end
+  local names = {}
+  for _, v in ipairs(state.roots or {}) do if v.name:match("^[%a_$][%w_$]*$") then names[#names + 1] = { name = v.name, type = v.type and v.type:match("[^.]+$") } end end
+  return f.source and { path = f.source.path, line = f.line, names = names }
+end
+
 local function set_value(n)
   if not n or n.group or n.failed then return end
   if not state.paused then return ui.notify("The program is running", vim.log.levels.WARN) end
-  vim.ui.input({ prompt = n.name .. " = ", default = not n.value:match("^[%w$_.]+@%d+$") and n.value or "" }, function(text)
-    if not text or text == "" or not state.paused then return end
+  require("cafebabe.expression").ask({ title = n.name .. " =", default = not n.value:match("^[%w$_.]+@%d+$") and n.value or "", place = place() }, function(text)
+    if not state.paused then return end
     local frame = state.session.current_frame.id
     local function done(err)
       if err then return ui.notify(tostring(err.message or err), vim.log.levels.ERROR) end
@@ -528,7 +540,7 @@ end
 function M.evaluate(expr)
   if not state.paused then return ui.notify("Expressions can be evaluated while the program is paused", vim.log.levels.WARN) end
   if not expr or expr == "" then
-    return vim.ui.input({ prompt = "Evaluate: " }, function(x) if x and x ~= "" then M.evaluate(x) end end)
+    return require("cafebabe.expression").ask({ title = "Evaluate", place = place() }, M.evaluate)
   end
   local f = state.session.current_frame
   state.session:request("evaluate", { expression = expr, frameId = f and f.id, context = "hover" }, function(err, r)
@@ -600,12 +612,23 @@ end
 
 function M.watch(expr)
   if not expr or expr == "" then
-    return vim.ui.input({ prompt = "Watch: " }, function(x) if x and x ~= "" then M.watch(x) end end)
+    return require("cafebabe.expression").ask({ title = "Watch", place = place() }, M.watch)
   end
   if not vim.tbl_contains(watches, expr) then watches[#watches + 1] = expr end
   state.open["/Watches"] = true
   if state.paused then evaluate_watches() end
   render_vars()
+end
+
+local function edit_watch(n)
+  local old = watches[n.watch]
+  require("cafebabe.expression").ask({ title = "Watch", default = old, place = place() }, function(x)
+    local at = vim.fn.index(watches, old) + 1
+    if at == 0 or x == old then return end
+    if vim.tbl_contains(watches, x) then table.remove(watches, at) else watches[at] = x end
+    if state.paused then evaluate_watches() end
+    render_vars()
+  end)
 end
 
 -- ---------------------------------------------------------------- commands and keys
@@ -783,7 +806,7 @@ function maps()
   }))
   ui.keymaps(buf.vars, with({
     { { "<cr>", "<tab>", "za" }, function() local n = var() if fold(n) then render_vars() elseif n then whole(n) end end, "Unfold or fold" },
-    { "e", function() set_value(var()) end, "Change the value" },
+    { "e", function() local n = var() if n and n.watch then edit_watch(n) else set_value(n) end end, "Change the value, or the expression of a watch" },
     { "w", function() local n = var() if n and n.expr then M.watch(n.expr) elseif n and not n.group then M.watch() end end, "Add to the watches" },
     { "a", function() M.watch() end, "Watch an expression" },
     { { "x", "dd" }, function()

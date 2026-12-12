@@ -445,6 +445,7 @@ public final class Main {
                 if (d != null) { fetched.add(gav(d)); download(d, true); }
                 yield d == null ? "" : d.artifactId();
             }
+            case "cafebabe/completeExpression" -> engine.completeExpression(s, J.num(p, "line", 0), J.str(p, "text", ""), J.num(p, "col", 0));
             case "cafebabe/stepTargets" -> cafebabe.debug.StepTargets.of(engine, s, J.num(p, "line", 0));
             case "cafebabe/tests" -> Tests.of(engine, s);
             case "cafebabe/testClasses" -> Tests.runnable(engine, s, J.str(p, "type"));
