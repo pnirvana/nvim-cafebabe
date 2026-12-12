@@ -64,7 +64,8 @@ marked executable. Opening a project runs its Maven build setup, so only open pr
   failed, failures as diagnostics, watch mode.
 - **Debug**: main classes and tests; conditions, hit counts and log points; evaluation in Java and Groovy frames;
   stepping that skips Groovy and Spock internals; hot swap.
-- **Maven**: automatic import, lifecycle/plugins/dependencies/profiles window, goals, completion and navigation in
+- **Maven**: automatic import, lifecycle/plugins/dependencies/profiles window, where dependencies unfold down to the
+  packages, classes and files in their jar, goals, completion and navigation in
   `pom.xml`, adding dependencies from Maven Central.
 
 ## Keys

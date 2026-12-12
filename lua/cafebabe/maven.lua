@@ -6,7 +6,8 @@ local M = {}
 
 local ns = vim.api.nvim_create_namespace("cafebabe.maven")
 local PHASES = { "clean", "validate", "compile", "test", "package", "verify", "install", "deploy", "site" }
-local state = { open = {}, skip_tests = false }
+local state = { open = {}, skip_tests = false, jars = {} } -- jars: "g:a:v:c!dir" -> entries, or false while loading
+local render
 
 local function project(buf)
   local c = server.client(buf)
@@ -100,11 +101,30 @@ local function rows(p)
         end
       end
       if add(1, id .. "/deps", true, { { "Dependencies" } }, { module = m }) then
+        --- Content of a jar, one level at a time.
+        local function jar(d, depth, path, dir)
+          local entries = state.jars[M.jar_key(d, dir)]
+          if not entries then
+            add(depth, nil, false, { { entries == false and "loading…" or "no jar file", "CafebabeMuted" } })
+            return
+          end
+          for _, e in ipairs(entries) do
+            local eid = path .. "!" .. (e.dir or e.class or e.file)
+            local hl = e.dir and "Directory" or e.class and "Type" or nil
+            if add(depth, eid, e.dir ~= nil, { { e.name, hl } }, { module = m, dependency = d, jar = d, dir = e.dir, class = e.class, file = e.file }) then jar(d, depth + 1, path, e.dir) end
+          end
+        end
         local function deps(n, depth, path)
           for _, d in ipairs(n.children or {}) do
             local did = path .. "/" .. d.artifactId
             local kids = #(d.children or {}) > 0
-            if add(depth, did, kids, { { d.artifactId }, { "  " .. (d.version or ""), "CafebabeMuted" }, { (d.scope or "compile") ~= "compile" and "  " .. d.scope or "", "CafebabeSkipped" } }, { module = m, dependency = d }) then deps(d, depth + 1, did) end
+            local own = vim.iter(p.modules):any(function(x) return x.id == (d.groupId or "") .. ":" .. d.artifactId end)
+            if add(depth, did, kids or not own, { { d.artifactId }, { "  " .. (d.version or ""), "CafebabeMuted" }, { (d.scope or "compile") ~= "compile" and "  " .. d.scope or "", "CafebabeSkipped" } }, { module = m, dependency = d, leaf = not kids }) then
+              deps(d, depth + 1, did)
+              if not own and add(depth + 1, did .. "!", true, { { ("%s-%s.jar"):format(d.artifactId, d.version or ""), "CafebabeMuted" } }, { module = m, dependency = d, jar = d, dir = "" }) then
+                jar(d, depth + 2, did, "")
+              end
+            end
           end
         end
         deps(type(m.tree) == "table" and (m.tree.children and m.tree or { children = m.tree }) or {}, 2, id .. "/deps")
@@ -116,12 +136,51 @@ end
 
 local current
 
-local function render()
+function render()
   if not state.buf or not vim.api.nvim_buf_is_valid(state.buf) then return end
   current = project(state.source) or current
   if not current then return end
   state.rows = rows(current)
   ui.render(state.buf, ns, vim.tbl_map(function(r) return r.chunks end, state.rows))
+end
+
+function M.jar_key(d, dir) return table.concat({ d.groupId or "", d.artifactId, d.version or "", d.classifier or "" }, ":") .. "!" .. dir end
+
+--- Loads a directory of a jar unless it is known.
+local function load(d, dir)
+  local key = M.jar_key(d, dir)
+  if state.jars[key] ~= nil then return end
+  state.jars[key] = false
+  server.request("cafebabe/jar", { groupId = d.groupId, artifactId = d.artifactId, version = d.version, classifier = d.classifier, dir = dir }, function(r)
+    state.jars[key] = r and r.entries or nil
+    render()
+  end, state.source)
+end
+
+local function unfold(r)
+  local open = not state.open[r.id]
+  state.open[r.id] = open
+  if open and r.data.jar then load(r.data.jar, r.data.dir) end
+  if open and r.data.leaf then -- nothing else to see there
+    state.open[r.id .. "!"] = true
+    load(r.data.dependency, "")
+  end
+  render()
+end
+
+--- Opens a class or text file of a jar.
+local function open(d)
+  local dep = d.jar
+  if d.class then
+    return server.request("cafebabe/class", { class = d.class, uri = vim.uri_from_fname(d.module.pom) }, function(loc)
+      if not loc then return ui.notify("Cannot show " .. d.class, vim.log.levels.WARN) end
+      ui.open(vim.uri_to_fname(loc.uri), loc.range.start.line + 1, loc.range.start.character)
+    end, state.source)
+  end
+  server.request("cafebabe/jarFile", { groupId = dep.groupId, artifactId = dep.artifactId, version = dep.version, classifier = dep.classifier, file = d.file }, function(r)
+    if not r then return ui.notify(d.file .. " is not a text file", vim.log.levels.WARN) end
+    ui.open(r.path)
+  end, state.source)
 end
 
 local function row()
@@ -141,7 +200,8 @@ local function activate()
     on[#on + 1] = (r.data.on and "!" or "") .. r.data.profile
     return server.request("cafebabe/reload", { profiles = on })
   end
-  if r.kids then state.open[r.id] = not state.open[r.id] render() end
+  if r.data.class or r.data.file then return open(r.data) end
+  if r.kids then unfold(r) end
 end
 
 function M.toggle()
@@ -152,8 +212,8 @@ function M.toggle()
   if not state.buf or not vim.api.nvim_buf_is_valid(state.buf) then
     state.buf = ui.scratch("cafebabe-maven")
     ui.keymaps(state.buf, {
-      { { "<cr>", "o" }, activate, "Run goal, toggle profile or unfold" },
-      { { "<tab>", "za" }, function() local r = row() if r and r.kids then state.open[r.id] = not state.open[r.id] render() end end, "Fold or unfold" },
+      { { "<cr>", "o" }, activate, "Run goal, toggle profile, unfold or open" },
+      { { "<tab>", "za" }, function() local r = row() if r and r.kids then unfold(r) end end, "Fold or unfold" },
       { "p", function()
         local r = row()
         if not r or not r.data.module then return end
@@ -169,7 +229,11 @@ function M.toggle()
       { "R", function() server.request("cafebabe/reload", vim.empty_dict()) end, "Reload the project" },
       { "q", "<cmd>close<cr>", "Close" },
     })
-    vim.api.nvim_create_autocmd("User", { pattern = "CafebabeProject", callback = vim.schedule_wrap(render) })
+    vim.api.nvim_create_autocmd("User", { pattern = "CafebabeProject", callback = vim.schedule_wrap(function()
+      state.jars = {} -- versions may have changed
+      for _, r in ipairs(state.rows or {}) do if r.data.jar and state.open[r.id] and r.data.dir then load(r.data.jar, r.data.dir) end end
+      render()
+    end) })
   end
   vim.cmd("botright 45vsplit")
   vim.api.nvim_win_set_buf(0, state.buf)

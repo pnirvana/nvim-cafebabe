@@ -178,6 +178,21 @@ public final class Library {
         }
     }
 
+    /** A text file from a jar, copied to where it can be opened; null when it is binary or not there. */
+    public Path file(Path jar, String entry) throws IOException {
+        Path dir = cache.resolve(id(jar) + "-files"), out = dir.resolve(entry).normalize();
+        if (!out.startsWith(dir)) return null;
+        try (ZipFile z = new ZipFile(jar.toFile())) {
+            ZipEntry e = z.getEntry(entry);
+            if (e == null) return null;
+            byte[] b = z.getInputStream(e).readAllBytes();
+            for (int i = 0; i < Math.min(b.length, 8000); i++) if (b[i] == 0) return null;
+            // Always fresh: a snapshot may have changed under the same name.
+            if (!Files.exists(out) || !Arrays.equals(Files.readAllBytes(out), b)) { Files.deleteIfExists(out); write(out, b); }
+            return out;
+        }
+    }
+
     private static void write(Path out, byte[] b) throws IOException {
         Files.createDirectories(out.getParent());
         Files.write(out, b);

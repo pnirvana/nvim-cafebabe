@@ -353,6 +353,8 @@ public final class Main {
                 var l = new Classes(engine).locate(p.has("uri") ? Uris.path(J.str(p, "uri")) : null, J.str(p, "class"));
                 yield l == null ? null : l.json();
             }
+            case "cafebabe/jar" -> new Jars(engine).list(p);
+            case "cafebabe/jarFile" -> { Path f = new Jars(engine).extract(p); yield f == null ? null : J.obj("path", f.toString()); }
             case "cafebabe/beans" -> engine.spring.beans();
             case "cafebabe/endpoints" -> engine.spring.endpoints();
             case "workspace/symbol" -> engine.workspaceSymbols(J.str(p, "query", ""));

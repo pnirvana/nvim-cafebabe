@@ -147,6 +147,26 @@ class("util.map.ent", "java.util.Map$Entry")
 check("class search finds nested JDK types", wait(function() return vim.api.nvim_buf_get_name(0):find("java/util/Map.java", 1, true) and vim.api.nvim_get_current_line():find("interface Entry") end, 20000), { items and vim.list_slice(items, 1, 5), here() })
 class("ProdContr", "shop.web.ProductController")
 check("class search puts the project first", items and items[1]:find("^ProductController  shop.web") and wait(function() return vim.api.nvim_buf_get_name(0):find("main/java/shop/web/ProductController.java", 1, true) end, 10000), { items, here() })
+-- Down into a dependency's jar.
+local maven = require("cafebabe.maven")
+maven.toggle()
+local window = vim.api.nvim_get_current_win()
+local function lines() return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(window), 0, -1, false) end
+local function press(text)
+  vim.api.nvim_set_current_win(window)
+  local found
+  wait(function()
+    for i, l in ipairs(lines()) do if vim.trim(l:gsub("[▸▾]", "")):find(text) then found = i return true end end
+  end, 20000)
+  if not found then return end
+  vim.api.nvim_win_set_cursor(window, { found, 0 })
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<cr>", true, false, true), "x", false)
+  return true
+end
+check("jar unfolds into packages", press("^Dependencies") and press("^spring%-boot%-starter%-web") and press("^spring%-web ") and press("^spring%-web%-.*jar") and press("^org%.springframework$") and press("^web$") and press("^client$") and press("^RestTemplate$"), lines())
+check("class in a jar opens beside the tree", wait(function() return vim.api.nvim_get_current_win() ~= window and vim.api.nvim_buf_get_name(0):find("web/client/RestTemplate.java", 1, true) end, 60000), here())
+check("text file in a jar opens", press("^META%-INF$") and press("^spring$") and press("^aot.factories$") and wait(function() return vim.api.nvim_buf_get_name(0):find("%-files/META%-INF/spring/aot.factories") and not vim.bo.modifiable end, 10000), { lines(), here() })
+maven.toggle()
 edit(work .. "/src/main/java/shop/Product.java")
 goto_("String title", 8)
 vim.lsp.buf.rename("name")

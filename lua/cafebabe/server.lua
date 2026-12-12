@@ -151,6 +151,7 @@ function M.enable()
       end
       path = vim.fs.normalize(path)
       if M.is_library(path) then
+        if vim.bo[buf].filetype ~= "java" and vim.bo[buf].filetype ~= "groovy" then return end
         -- Library files belong to the project they were reached from.
         local c = vim.lsp.get_clients({ name = "cafebabe" })[1]
         local root = M.current or c and c.config.root_dir
