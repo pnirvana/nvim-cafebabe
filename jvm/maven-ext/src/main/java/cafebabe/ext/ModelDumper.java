@@ -198,13 +198,29 @@ public class ModelDumper extends AbstractMavenLifecycleParticipant {
                 o.put("reactor", session.getProjects().stream().anyMatch(q -> same(q, d.getArtifact())));
                 deps.add(o);
             }
-            if (result.getDependencyGraph() != null) m.put("tree", tree(result.getDependencyGraph(), 0));
+            DependencyNode graph = completeGraph(p, repo);
+            if (graph == null) graph = result.getDependencyGraph();
+            if (graph != null) m.put("tree", tree(graph, 0));
         }
         m.put("dependencies", deps);
         m.put("problems", problems);
         return m;
     }
 
+    /** The graph with every place an artifact is asked for; the resolved one names each artifact only once. */
+    private DependencyNode completeGraph(MavenProject p, RepositorySystemSession repo) {
+        try {
+            DefaultRepositorySystemSession verbose = new DefaultRepositorySystemSession(repo);
+            verbose.setConfigProperty("aether.conflictResolver.verbose", "true");
+            DefaultDependencyResolutionRequest rq = new DefaultDependencyResolutionRequest(p, verbose);
+            rq.setResolutionFilter((n, parents) -> false); // the files are resolved already
+            return resolver.resolve(rq).getDependencyGraph();
+        } catch (DependencyResolutionException e) {
+            return null;
+        }
+    }
+
+    /** Places that lost against another one carry that one's version as "omitted" and have no children. */
     private List<Object> tree(DependencyNode n, int depth) {
         List<Object> out = new ArrayList<>();
         if (depth > 12) return out;
@@ -212,7 +228,8 @@ public class ModelDumper extends AbstractMavenLifecycleParticipant {
             if (c.getArtifact() == null) continue;
             Map<String, Object> o = artifact(c.getArtifact());
             o.put("scope", c.getDependency() == null ? null : c.getDependency().getScope());
-            if (c.getData().get("conflict.winner") != null) o.put("omitted", true);
+            Object winner = c.getData().get("conflict.winner");
+            if (winner instanceof DependencyNode && ((DependencyNode) winner).getArtifact() != null) o.put("omitted", ((DependencyNode) winner).getArtifact().getVersion());
             List<Object> kids = tree(c, depth + 1);
             if (!kids.isEmpty()) o.put("children", kids);
             out.add(o);

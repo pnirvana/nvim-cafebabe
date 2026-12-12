@@ -65,7 +65,7 @@ marked executable. Opening a project runs its Maven build setup, so only open pr
 - **Debug**: main classes and tests; conditions, hit counts and log points; evaluation in Java and Groovy frames;
   stepping that skips Groovy and Spock internals; hot swap.
 - **Maven**: automatic import, lifecycle/plugins/dependencies/profiles window, where dependencies unfold down to the
-  packages, classes and files in their jar, goals, completion and navigation in
+  packages, classes and files in their jar, search over all dependencies including transitive ones, goals, completion and navigation in
   `pom.xml`, adding dependencies from Maven Central.
 
 ## Keys
@@ -83,7 +83,12 @@ format and debug keys work as usual.
 | `<leader>ts` / `to` | test window / output | `<leader>jo` / `jg` / `ji` | organize imports / generate / implement |
 | `<leader>tS` / `tw` | stop / watch | `<leader>jm` / `jR` | Maven window / reload project |
 | `<leader>je` | Spring endpoints | `<leader>jn` | Spring beans |
+| `<leader>jD` | find dependency, also transitive | | |
 | `<leader>jf` | find class, also in dependencies | visual `<leader>jv` `jc` `jm` | extract variable, constant, method |
+
+In the Maven window `/` searches all dependencies, folded or not, and unfolds the tree to the one you pick; `n` and
+`N` then go to the other places that need it. Grey entries are the ones Maven takes from another place in the tree,
+with `→` and the version used if it differs. `?` searches just the visible lines.
 
 `g?` lists the keys of the test and Maven windows.
 

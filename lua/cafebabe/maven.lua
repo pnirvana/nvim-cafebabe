@@ -56,6 +56,25 @@ function M.stop() return ui.stop_terminal("maven") end
 
 -- ---------------------------------------------------------------- tool window
 
+local function tree(m) return type(m.tree) == "table" and (m.tree.children or m.tree) or {} end
+
+local function coordinate(d) return table.concat({ d.groupId or "", d.artifactId, d.type or "", d.classifier or "" }, ":") end
+
+local function node_id(path, d) return path .. "/" .. coordinate(d) end
+
+--- Where each artifact of a module is really taken from, by coordinate.
+local function winners(m)
+  local out = {}
+  local function walk(list)
+    for _, d in ipairs(list) do
+      if not d.omitted then out[coordinate(d)] = d end
+      walk(d.children or {})
+    end
+  end
+  walk(tree(m))
+  return out
+end
+
 local function rows(p)
   local out = {}
   local function add(depth, id, kids, chunks, data)
@@ -114,20 +133,26 @@ local function rows(p)
             if add(depth, eid, e.dir ~= nil, { { e.name, hl } }, { module = m, dependency = d, jar = d, dir = e.dir, class = e.class, file = e.file }) then jar(d, depth + 1, path, e.dir) end
           end
         end
-        local function deps(n, depth, path)
-          for _, d in ipairs(n.children or {}) do
-            local did = path .. "/" .. d.artifactId
-            local kids = #(d.children or {}) > 0
+        local index = winners(m)
+        local function deps(list, depth, path, top)
+          for _, d in ipairs(list) do
+            local did = node_id(path, d)
+            -- Asked for here too, but Maven takes it from another place, maybe in another version.
+            local used = d.omitted and index[coordinate(d)] or d
+            local children = used.children or {}
             local own = vim.iter(p.modules):any(function(x) return x.id == (d.groupId or "") .. ":" .. d.artifactId end)
-            if add(depth, did, kids or not own, { { d.artifactId }, { "  " .. (d.version or ""), "CafebabeMuted" }, { (d.scope or "compile") ~= "compile" and "  " .. d.scope or "", "CafebabeSkipped" } }, { module = m, dependency = d, leaf = not kids }) then
-              deps(d, depth + 1, did)
-              if not own and add(depth + 1, did .. "!", true, { { ("%s-%s.jar"):format(d.artifactId, d.version or ""), "CafebabeMuted" } }, { module = m, dependency = d, jar = d, dir = "" }) then
-                jar(d, depth + 2, did, "")
+            local version = d.version or ""
+            if d.omitted and d.omitted ~= d.version then version = version .. " → " .. d.omitted end
+            local data = { module = m, dependency = used, top = top or d, leaf = #children == 0 }
+            if add(depth, did, #children > 0 or not own, { { d.artifactId, d.omitted and "CafebabeMuted" or nil }, { "  " .. version, "CafebabeMuted" }, { (d.scope or "compile") ~= "compile" and "  " .. d.scope or "", "CafebabeSkipped" } }, data) then
+              deps(children, depth + 1, did, top or d)
+              if not own and add(depth + 1, did .. "!", true, { { ("%s-%s.jar"):format(used.artifactId, used.version or ""), "CafebabeMuted" } }, { module = m, dependency = used, top = top or d, jar = used, dir = "" }) then
+                jar(used, depth + 2, did, "")
               end
             end
           end
         end
-        deps(type(m.tree) == "table" and (m.tree.children and m.tree or { children = m.tree }) or {}, 2, id .. "/deps")
+        deps(tree(m), 2, id .. "/deps")
       end
     end
   end
@@ -204,6 +229,103 @@ local function activate()
   if r.kids then unfold(r) end
 end
 
+--- Every place in every module's dependency tree, unfolded or not. Each has the ids of the nodes above it.
+local function places(p)
+  local out = {}
+  for _, m in ipairs(p.modules) do
+    local function walk(list, path, above, via)
+      for _, d in ipairs(list) do
+        local id = node_id(path, d)
+        out[#out + 1] = { id = id, above = above, via = via, module = m, dependency = d, coordinate = coordinate(d) }
+        if d.children then walk(d.children, id, vim.list_extend({ id }, above), vim.list_extend(vim.list_slice(via), { d.artifactId })) end
+      end
+    end
+    walk(tree(m), m.id .. "/deps", { m.id, m.id .. "/deps" }, {})
+  end
+  return out
+end
+
+--- Unfolds the tree down to a place and puts the cursor there.
+local function reveal(place)
+  for _, id in ipairs(place.above) do state.open[id] = true end
+  render()
+  local w = vim.fn.win_findbuf(state.buf)[1]
+  for i, r in ipairs(state.rows) do
+    if w and r.id == place.id then
+      vim.api.nvim_set_current_win(w)
+      vim.api.nvim_win_set_cursor(w, { i, 0 })
+      vim.cmd("normal! zz")
+      return
+    end
+  end
+end
+
+--- Goes to the next (1) or previous (-1) place that asks for the dependency searched last.
+local function again(step)
+  local same = vim.tbl_filter(function(x) return x.coordinate == state.found.coordinate end, places(current))
+  local at = 1
+  for i, x in ipairs(same) do if x.id == state.found.id then at = i end end
+  local next_ = same[(at - 1 + step) % math.max(#same, 1) + 1]
+  if not next_ then return end
+  state.found = next_
+  reveal(next_)
+  vim.api.nvim_echo({ { ("%s  %d of %d places"):format(next_.dependency.artifactId, (at - 1 + step) % #same + 1, #same) } }, false, {})
+end
+
+--- Searches the dependencies of all modules, transitive ones included, and shows the chosen one in the tree.
+---@param query? string
+function M.find(query)
+  if not (state.buf and vim.fn.win_findbuf(state.buf)[1]) then M.toggle() end
+  if not (state.buf and vim.fn.win_findbuf(state.buf)[1]) then return end
+  local items, count = {}, {}
+  for _, x in ipairs(places(current)) do
+    local key = x.module.id .. " " .. x.coordinate
+    count[key] = (count[key] or 0) + 1
+    if not x.dependency.omitted then
+      x.key = key
+      x.text = ("%s:%s %s"):format(x.dependency.groupId or "", x.dependency.artifactId, x.dependency.version or "")
+      items[#items + 1] = x
+    end
+  end
+  if #items == 0 then return ui.notify("No dependencies", vim.log.levels.WARN) end
+  local function detail(x)
+    local from = #x.via > 0 and "via " .. table.concat(x.via, " › ") or "direct"
+    if count[x.key] > 1 then from = from .. ("  +%d"):format(count[x.key] - 1) end
+    return (#current.modules > 1 and x.module.artifactId .. "  " or "") .. from
+  end
+  local function choose(x)
+    if not x then return end
+    state.found = x
+    reveal(x)
+    if count[x.key] > 1 then vim.api.nvim_echo({ { "n and N go to the other places that need " .. x.dependency.artifactId } }, false, {}) end
+  end
+  if _G.Snacks and Snacks.config and Snacks.config.picker and Snacks.config.picker.enabled ~= false then
+    for i, x in ipairs(items) do x.idx = i end
+    return Snacks.picker({
+      title = "Dependencies",
+      items = items,
+      pattern = query,
+      layout = { preset = "select" },
+      format = function(x)
+        return { { x.dependency.artifactId, "Type" }, { "  " .. (x.dependency.version or "") }, { "  " .. (x.dependency.groupId or ""), "Comment" }, { "  " .. detail(x), "CafebabeMuted" } }
+      end,
+      confirm = function(picker, x)
+        picker:close()
+        vim.schedule(function() choose(x) end)
+      end,
+    })
+  end
+  local function ask(q)
+    if not q or q == "" then return end
+    local hits = vim.tbl_filter(function(x) return x.text:lower():find(q:lower(), 1, true) end, items)
+    if #hits == 0 then return ui.notify("No dependency matches " .. q, vim.log.levels.WARN) end
+    if #hits == 1 then return choose(hits[1]) end
+    vim.ui.select(hits, { prompt = "Dependencies", kind = "cafebabe", format_item = function(x) return x.text .. "  " .. detail(x) end }, choose)
+  end
+  if query and query ~= "" then return ask(query) end
+  vim.ui.input({ prompt = "Dependency: " }, ask)
+end
+
 function M.toggle()
   local w = state.buf and vim.fn.win_findbuf(state.buf)[1]
   if w then return vim.api.nvim_win_close(w, true) end
@@ -214,11 +336,18 @@ function M.toggle()
     ui.keymaps(state.buf, {
       { { "<cr>", "o" }, activate, "Run goal, toggle profile, unfold or open" },
       { { "<tab>", "za" }, function() local r = row() if r and r.kids then unfold(r) end end, "Fold or unfold" },
+      { "/", function() M.find() end, "Search all dependencies, also folded ones" },
+      { "?", function()
+        state.found = nil -- n and N belong to this search now
+        vim.api.nvim_feedkeys("?", "n", false)
+      end, "Search the visible lines" },
+      { "n", function() if state.found then again(1) else pcall(vim.cmd, "normal! n") end end, "Next place that needs the dependency found" },
+      { "N", function() if state.found then again(-1) else pcall(vim.cmd, "normal! N") end end, "Previous place" },
       { "p", function()
         local r = row()
         if not r or not r.data.module then return end
         ui.open(r.data.module.pom)
-        if r.data.dependency then vim.fn.search("<artifactId>\\s*" .. r.data.dependency.artifactId, "cw") end
+        if r.data.dependency then vim.fn.search("<artifactId>\\s*" .. (r.data.top or r.data.dependency).artifactId, "cw") end
       end, "Open pom.xml" },
       { "t", function() state.skip_tests = not state.skip_tests render() end, "Toggle skipping tests" },
       { "e", function()

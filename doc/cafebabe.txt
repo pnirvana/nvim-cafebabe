@@ -18,6 +18,8 @@ COMMANDS                                                         *:Cafebabe*
 :Cafebabe goto-test | create-test
 :Cafebabe maven | mvn {goals}             Maven window, run goals; dependencies in
                                           the window unfold into their jar
+:Cafebabe dependency [name]               find a dependency in the tree, also a
+                                          transitive one; / in the Maven window
 :Cafebabe add-dependency [query]          search Maven Central
 :Cafebabe class [name]                    find a class, also in dependencies, JDK
 :Cafebabe download-sources                sources for a decompiled library file

@@ -166,6 +166,21 @@ end
 check("jar unfolds into packages", press("^Dependencies") and press("^spring%-boot%-starter%-web") and press("^spring%-web ") and press("^spring%-web%-.*jar") and press("^org%.springframework$") and press("^web$") and press("^client$") and press("^RestTemplate$"), lines())
 check("class in a jar opens beside the tree", wait(function() return vim.api.nvim_get_current_win() ~= window and vim.api.nvim_buf_get_name(0):find("web/client/RestTemplate.java", 1, true) end, 60000), here())
 check("text file in a jar opens", press("^META%-INF$") and press("^spring$") and press("^aot.factories$") and wait(function() return vim.api.nvim_buf_get_name(0):find("%-files/META%-INF/spring/aot.factories") and not vim.bo.modifiable end, 10000), { lines(), here() })
+-- Search in folded and transitive dependencies.
+maven.toggle()
+maven.toggle()
+window = vim.api.nvim_get_current_win()
+local function line() return vim.api.nvim_win_get_buf(window) == vim.api.nvim_get_current_buf() and vim.api.nvim_get_current_line() or "" end
+check("nothing transitive is visible yet", not vim.iter(lines()):any(function(l) return l:find("jackson-annotations", 1, true) end), lines())
+maven.find("jackson-annotations")
+check("search unfolds the tree to a transitive dependency", line():find("^%s%s%s%s%s%s+▸ jackson%-annotations"), line())
+maven.find("org.springframework:spring-core ")
+local places = {}
+for _ = 1, 6 do
+  places[vim.api.nvim_win_get_cursor(window)[1]] = line()
+  vim.api.nvim_feedkeys("n", "x", false)
+end
+check("n goes through all places that need it", vim.tbl_count(places) > 2 and vim.iter(vim.tbl_values(places)):all(function(l) return l:find("spring-core", 1, true) end), places)
 maven.toggle()
 edit(work .. "/src/main/java/shop/Product.java")
 goto_("String title", 8)

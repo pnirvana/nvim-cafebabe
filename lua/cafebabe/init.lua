@@ -34,6 +34,7 @@ M.commands = {
   ["goto-test"] = { function() T.alternate() end, "Switch between class and test" },
   ["create-test"] = { function() T.create() end, "Create a test for this class" },
   maven = { function() V.toggle() end, "Toggle the Maven window" },
+  dependency = { function(a) V.find(a and a[1]) end, "Find a dependency of the project, also a transitive one" },
   mvn = { function(a) if #a == 0 then V.last() else V.run(a) end end, "Run Maven goals", PHASES },
   ["add-dependency"] = { function(a) V.add_dependency(a[1] and table.concat(a, " ")) end, "Search Maven Central and add a dependency" },
   endpoints = { function() require("cafebabe.spring").endpoints() end, "Pick a Spring HTTP endpoint" },
@@ -80,6 +81,7 @@ local function keymaps(buf)
   map("<leader>jg", has_kind("source.generate"), "Generate Code")
   map("<leader>ji", has_kind("source.implement"), "Implement Methods")
   map("<leader>jm", function() V.toggle() end, "Maven Window")
+  map("<leader>jD", function() V.find() end, "Find Dependency")
   map("<leader>je", M.commands.endpoints[1], "Spring Endpoints")
   map("<leader>jf", M.commands.class[1], "Find Class")
   map("<leader>jn", M.commands.beans[1], "Spring Beans")
