@@ -31,6 +31,9 @@ M.defaults = {
     groovy_unresolved = "info",
     --- Missing or ambiguous beans, unknown configuration properties, wrong path variables
     spring = true,
+    --- IntelliJ-style inspections by id, e.g. { FieldMayBeFinal = false, unused = "hint" }; false turns all off.
+    --- Severities: "error" | "warn" | "info" | "hint". The ids are in :h cafebabe-inspections
+    inspections = {}, ---@type table<string, string|false>|false
   },
   build = {
     on_save = false, -- compile the module (and hot swap while debugging) whenever a file is written

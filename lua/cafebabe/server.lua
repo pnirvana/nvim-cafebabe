@@ -163,6 +163,8 @@ function M.enable()
       autoImport = o.maven.auto_import,
       downloadSources = o.maven.download_sources,
       spring = o.diagnostics.spring and "on" or "off",
+      inspect = o.diagnostics.inspections ~= false,
+      inspections = next(o.diagnostics.inspections or {}) and o.diagnostics.inspections or nil,
       groovyUnresolved = o.diagnostics.groovy_unresolved,
       format = { profile = o.format.profile and vim.fs.normalize(o.format.profile) or nil, profileName = o.format.profile_name, lineLength = o.format.line_length,
         groovy = { indentLabels = o.format.groovy.indent_labels, alignTables = o.format.groovy.align_tables, tabSize = o.format.groovy.indent_size } },

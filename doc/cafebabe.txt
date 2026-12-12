@@ -34,3 +34,52 @@ User CafebabeProject    a project was imported; data is its description
 User CafebabeTestDone   data = { passed, failed, skipped }
 
 vim:tw=78:ft=help:norl:
+
+INSPECTIONS                                             *cafebabe-inspections*
+
+Problems that compile, shown as diagnostics with their id. Where the code can
+be corrected mechanically, the code action menu offers a fix, also for the
+whole file. Ids are IntelliJ's where it has the same inspection.
+
+Change a severity or turn one off: >lua
+  opts = { diagnostics = { inspections = {
+    FieldMayBeFinal = false, unused = "hint",  -- error, warn, info, hint
+  } } }
+<`inspections = false` turns all off. In code, `@SuppressWarnings("id")` and
+`//noinspection id` on the line above work as in IntelliJ.
+
+Java ~
+  Mistakes      StringEquality NumberEquality EqualsWithItself
+                EqualsBetweenInconvertibleTypes EqualsAndHashcode
+                SuspiciousMethodCalls SillyAssignment DataFlowIssue
+                ConstantValue OptionalGetWithoutIsPresent
+                IntegerDivisionInFloatingPointContext
+                ResultOfMethodCallIgnored CatchMayIgnoreException
+                StringConcatenationInLoop
+  Simpler code  PointlessBooleanExpression SimplifiableIfStatement
+                SizeReplaceableByIsEmpty PatternVariableCanBeUsed
+                ForLoopReplaceableByForEach SimplifyStreamApiCallChains
+                Convert2Diamond Convert2Lambda Convert2MethodRef
+  Declarations  unused override FieldMayBeFinal
+
+Groovy and Spock ~
+  unused ChangeToOperator GroovyConditionalCanBeElvis
+  SpockAssignmentInCondition SpockConditionIgnored SpockWhenWithoutThen
+
+Spring ~
+  SpringDataMethodInconsistencyInspection       query method and entity
+  SpringElInspection                            beans, parameters in SpEL
+  SpringAopErrorsInspection                     pointcut syntax
+  SpringAopPointcutExpressionInspection         pointcut matches nothing
+  SpringJavaInjectionPointsAutowiringInspection no bean of a library type
+  SpringJavaAutowiredMembersInspection          @Autowired outside a bean
+  SpringJavaAutowiredFieldsWarningInspection    field injection
+  SpringTransactionalMethodCallsInspection      call bypasses the proxy
+  SpringProxiedMethod                           private or final method
+  SpringMissingEnable                           @EnableAsync etc. missing
+  SpringScheduledMethod                         parameters, cron, trigger
+  SpringCircularDependency                      through constructors
+  SpringComponentScan                           bean outside the scan
+  SpringDuplicateMapping                        two handlers, one route
+  SpringValueWithoutPlaceholder                 @Value without ${}
+

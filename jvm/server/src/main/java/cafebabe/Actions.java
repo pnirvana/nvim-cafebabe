@@ -34,7 +34,7 @@ public final class Actions {
             JsonObject e = new Imports(s.text, s.groovy, s.pkg()).organize(Engine.used(s), missing(s));
             if (e != null) out.add(action("Organize imports", "source.organizeImports", s, List.of(e)));
         }
-        if (wants(only, "quickfix")) quickfixes(s, context, out);
+        if (wants(only, "quickfix")) { quickfixes(s, context, out); inspections(s, start, end, out); }
         if (wants(only, "refactor")) refactorings(s, start, end, out);
         if (wants(only, "source") && only.stream().noneMatch(k -> k.startsWith("source.o"))) generators(s, start, out);
         return out;
@@ -83,6 +83,13 @@ public final class Actions {
                 }
                 out.add(createClass(s, n));
             }
+            Finding.Fix missing = new Syntax(s).fix(code, msg, at);
+            if (missing != null && done.add(missing.toString())) {
+                JsonObject x = action(missing.title(), "quickfix", s, edits(s, missing));
+                x.add("diagnostics", J.arr(List.of(d)));
+                x.addProperty("isPreferred", true);
+                out.add(x);
+            }
             if (code.equals("unused.import")) {
                 int l = s.text.line(at);
                 out.add(action("Remove unused import", "quickfix", s, List.of(s.text.edit(s.text.lineStart(l), s.text.lineStart(l + 1), ""))));
@@ -93,6 +100,42 @@ public final class Actions {
             if (m.find()) createMethod(s, at, m.group(1), m.group(2), m.group(3), out);
             Matcher v = Pattern.compile("(?s)symbol:\\s+variable\\s+([a-z]\\w*)").matcher(msg);
             if (v.find()) createField(s, at, v.group(1), out);
+        }
+    }
+
+    private static List<JsonObject> edits(Source s, Finding.Fix f) {
+        List<JsonObject> e = new ArrayList<>();
+        for (Finding.Edit x : f.edits()) e.add(s.text.edit(x.start(), x.end(), x.text()));
+        Imports im = new Imports(s.text, s.groovy, s.pkg());
+        for (String i : f.imports()) { JsonObject x = im.add(i); if (x != null) e.add(x); }
+        return e;
+    }
+
+    private void inspections(Source s, int a, int b, JsonArray out) {
+        List<Finding> all = engine.inspections.of(s), near = all.stream().filter(f -> f.span().start() <= b && a <= f.span().end()).toList();
+        if (near.isEmpty() && a == b) near = all.stream().filter(f -> s.text.line(f.span().start()) == s.text.line(a)).toList(); // like other fixes, for the whole line
+        Set<String> seen = new HashSet<>();
+        for (Finding f : near) for (Finding.Fix x : f.fixes()) if (seen.add(x.title() + f.span())) out.add(action(x.title(), "quickfix", s, edits(s, x)));
+        for (Finding f : near) {
+            if (!seen.add(f.id())) continue;
+            List<JsonObject> every = new ArrayList<>();
+            Set<String> imports = new LinkedHashSet<>();
+            int n = 0, last = -1;
+            for (Finding g : all) {
+                if (!g.id().equals(f.id()) || g.fixes().isEmpty() || f.fixes().isEmpty()) continue;
+                int from = g.fixes().get(0).edits().stream().mapToInt(Finding.Edit::start).min().orElse(0), to = g.fixes().get(0).edits().stream().mapToInt(Finding.Edit::end).max().orElse(0);
+                if (from < last) continue; // nested in the previous one
+                last = Math.max(to, from + 1);
+                n++;
+                every.addAll(edits(s, new Finding.Fix("", g.fixes().get(0).edits(), List.of())));
+                imports.addAll(g.fixes().get(0).imports());
+            }
+            if (n > 1) {
+                every.addAll(edits(s, new Finding.Fix("", List.of(), List.copyOf(imports).subList(0, Math.min(1, imports.size())))));
+                if (imports.size() < 2) out.add(action("Fix all " + n + " '" + f.id() + "' problems in this file", "quickfix", s, every));
+            }
+            int line = s.text.lineStart(s.text.line(f.span().start()));
+            out.add(action("Suppress '" + f.id() + "' here", "quickfix", s, List.of(s.text.edit(line, line, s.text.indentAt(line) + "//noinspection " + f.id() + "\n"))));
         }
     }
 

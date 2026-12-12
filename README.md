@@ -45,7 +45,14 @@ marked executable. Opening a project runs its Maven build setup, so only open pr
   properties and your own `@ConfigurationProperties`; `${...}` placeholders in code; warnings for missing or ambiguous
   beans and wrong path variables; `gI` on an injection point goes to the bean; `gd` on a URL in a test goes to the
   controller. Renaming a property field updates configuration files and `@Value`.
-- **Actions** (`<leader>ca`): import, organize imports, create class/method/field, implement methods, try/catch and
+  Spring Data query methods are completed, checked against the entity and renamed with its properties. SpEL finds beans
+  and parameters, `gI` on advice goes to the methods it applies to, and routes in WebFlux and MVC router functions are
+  listed with the other endpoints. Beans from XML and from library configurations count as well.
+- **Inspections**: about 50 of IntelliJ's, most with a quick fix, for Java, Groovy, Spock and Spring: `==` on strings,
+  possible null dereferences, unused code, loops and lambdas that can be simpler, conditions Spock ignores,
+  `@Transactional` on a private method, circular dependencies, pointcuts that match nothing. `:h cafebabe-inspections`
+  lists them.
+- **Actions** (`<leader>ca`): insert a missing `;`, bracket, brace or quote, import, organize imports, create class/method/field, implement methods, try/catch and
   throws, generate constructor/accessors/equals/toString, extract variable/constant/method, inline variable,
   create test.
 - **Build**: incremental, mixed Java and Groovy, with the project's own Groovy version, into Maven's `target`.
@@ -93,7 +100,10 @@ opts = {
   format = { profile = vim.fn.stdpath("config") .. "/code-styles/eclipse-java-formatter.xml", profile_name = "Default" },
   build = { on_save = true },    -- compile on save, and hot swap during a debug session
   test = { open = "always" },    -- "failure" (default) or "never"
-  diagnostics = { groovy_unresolved = "warn" }, -- names Groovy may only resolve at run time
+  diagnostics = {
+    groovy_unresolved = "warn",  -- names Groovy may only resolve at run time
+    inspections = { FieldMayBeFinal = false, unused = "hint" }, -- severity by id; inspections = false: none
+  },
 }
 ```
 
@@ -114,8 +124,12 @@ format = {
 
 ## Limits
 
-- Spring is read from annotations in your sources. Beans from libraries, XML or functional registration, WebFlux router
-  functions, SpEL and AOP pointcuts are not analysed. `diagnostics.spring = false` turns the checks off.
+- IntelliJ has well over a thousand inspections and follows values through the whole program. Null and constant checks
+  here look at one method at a time.
+- Spring: conditions on library beans are not evaluated, so a missing bean is only reported when no library could supply
+  it. Beans registered in code, JPQL and SQL in `@Query`, and Spring Security, Cloud and Integration specifics are not
+  analysed. `this`, `target` and `args` in pointcuts are taken to match. `diagnostics.spring = false` turns all Spring
+  checks off.
 - Renames don't reach JSON field names or untyped maps, which may matter for classes used as request bodies.
 - Gradle and Kotlin are not supported.
 - Groovy is dynamic: names that can't be resolved statically are reported as information, not as errors.

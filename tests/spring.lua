@@ -63,6 +63,48 @@ goto_("PriceService prices", 14)
 vim.lsp.buf.implementation()
 check("injection point leads to the primary bean", wait(at("StandardPrices.java", 8), 10000), here())
 
+-- Inspections, with the beans of the real libraries.
+local probe = work .. "/src/main/java/shop/Probe.java"
+vim.fn.writefile(vim.split([[
+package shop;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestTemplate;
+
+@Service
+public class Probe {
+    @Value("shop.display-name") private String name;
+    @Value("#{@catalog.all()}") private Object all;
+
+    Probe(RestTemplateBuilder builder, RestTemplate template) { }
+}]], "\n"), probe)
+edit(probe)
+local function found(id) for _, d in ipairs(vim.diagnostic.get(0)) do if d.code == id then return d end end end
+check("missing library bean", wait(function() local d = found("SpringJavaInjectionPointsAutowiringInspection") return d and d.message:find("RestTemplate found") end, 15000), vim.diagnostic.get(0))
+check("only that one", #vim.tbl_filter(function(d) return d.code == "SpringJavaInjectionPointsAutowiringInspection" end, vim.diagnostic.get(0)) == 1, vim.diagnostic.get(0))
+goto_('"shop.display-name"', 3)
+vim.lsp.buf.code_action({ apply = true, filter = function(a) return a.title:find("^Change to") end })
+check("@Value gets its placeholder", wait(function() return vim.api.nvim_get_current_line():find('"${shop.display-name}"', 1, true) end, 5000), vim.api.nvim_get_current_line())
+goto_("template) { }", 12)
+vim.api.nvim_set_current_line("    int one = 1")
+check("missing semicolon is reported", wait(function() local d = vim.diagnostic.get(0)[1] return d and d.message:find("';' expected", 1, true) end, 10000), vim.diagnostic.get(0))
+vim.lsp.buf.code_action({ apply = true, filter = function(a) return a.isPreferred end })
+check("and inserted", wait(function() return vim.api.nvim_get_current_line() == "    int one = 1;" end, 5000), vim.api.nvim_get_current_line())
+vim.cmd("silent undo | silent undo")
+goto_("@catalog.all", 10)
+vim.lsp.buf.definition()
+check("SpEL leads to the bean's method", wait(at("Catalog.java", 30), 10000), here())
+edit(probe)
+goto_("RestTemplateBuilder builder", 21)
+vim.lsp.buf.implementation()
+check("library bean leads to its auto-configuration", wait(function() return vim.api.nvim_buf_get_name(0):find("RestTemplateAutoConfiguration") end, 60000), here())
+edit(probe)
+vim.cmd("bwipeout!")
+vim.fn.delete(probe)
+wait(function() return false end, 500)
+
 local items
 vim.ui.select = function(list, o, cb) items = vim.tbl_map(o.format_item, list) cb(list[#list]) end
 vim.cmd("Cafebabe endpoints")

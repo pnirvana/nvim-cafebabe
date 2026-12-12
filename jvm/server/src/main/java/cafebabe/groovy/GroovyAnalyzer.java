@@ -84,7 +84,7 @@ public final class GroovyAnalyzer {
     private static CompilerConfiguration config() {
         CompilerConfiguration c = new CompilerConfiguration();
         c.setTolerance(Integer.MAX_VALUE);
-        c.setDisabledGlobalASTTransformations(Set.of("groovy.grape.GrabAnnotationTransformation"));
+        c.setDisabledGlobalASTTransformations(Set.of("groovy.grape.GrabAnnotationTransformation", "org.spockframework.compiler.SpockTransform"));
         Map<String, Boolean> o = new HashMap<>(c.getOptimizationOptions());
         o.put("asmResolving", true);
         o.put("classLoaderResolving", false);

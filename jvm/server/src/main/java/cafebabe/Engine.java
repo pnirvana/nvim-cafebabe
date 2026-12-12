@@ -33,6 +33,7 @@ public final class Engine implements JavaCompletion.Types {
     /** Configuration files open in the editor. */
     public final Map<Path, Text> configs = new HashMap<>();
     public final cafebabe.spring.Spring spring = new cafebabe.spring.Spring(this, configs::get);
+    public final Inspections inspections = new Inspections(this);
     /** Throws when the running request was cancelled. */
     public Runnable checkCancelled = () -> { };
 
@@ -334,6 +335,13 @@ public final class Engine implements JavaCompletion.Types {
             else if (field == null && !now.equals(oldWord) && Sym.method("", to, List.of()).property() != null) next = Sym.method("", to, now.equals(oldWord) ? List.of() : r.sym().params()).property();
             edits.computeIfAbsent(h.source, k -> new TreeMap<>()).put(h.ref.span().start(), h.source.text.edit(h.ref.span().start(), h.ref.span().end(), next));
         }
+        if (c.kind() == Kind.FIELD) spring.queries(c, to).forEach((m, n) -> {
+            Found f = find(null, m);
+            Source src = f == null ? null : sources.get(f.path);
+            Ref q = src == null ? null : at(src, f.decl.span.start());
+            if (q != null) for (Hit h : references(src, unit(src), q, true)) if (h.source.text.sub(h.ref.span()).equals(m.name()))
+                edits.computeIfAbsent(h.source, k -> new TreeMap<>()).put(h.ref.span().start(), h.source.text.edit(h.ref.span().start(), h.ref.span().end(), n));
+        });
         JsonArray changes = new JsonArray();
         Source moved = null;
         String target = to;
@@ -511,6 +519,7 @@ public final class Engine implements JavaCompletion.Types {
             out.add(d);
         }
         out.addAll(spring.diagnostics(s));
+        out.addAll(inspections.diagnostics(s));
         Set<String> used = used(s);
         for (Imports.Import i : new Imports(s.text, s.groovy, s.pkg()).list)
             if (!i.star() && !used.contains(i.simple())) out.add(J.obj("range", s.text.range(i.start(), i.end()), "severity", 4, "source", s.groovy ? "groovy" : "java", "code", "unused.import", "message", "Unused import", "tags", List.of(1)));
@@ -669,6 +678,7 @@ public final class Engine implements JavaCompletion.Types {
             JsonObject e = o.getAsJsonObject("textEdit");
             e.addProperty("newText", Format.labelled(J.str(e, "newText", ""), "\t", settings));
         }
+        spring.completeMembers(s, it);
         it.list.sort(Comparator.comparing(o -> J.str(o, "sortText")));
         boolean more = it.list.size() > 300;
         for (JsonObject o : it.list) if (o.has("data")) o.getAsJsonObject("data").addProperty("f", Uris.of(s.path));

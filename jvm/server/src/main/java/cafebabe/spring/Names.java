@@ -44,6 +44,23 @@ final class Names {
         return null;
     }
 
+    /** Binary name of a library type as written in a file, or null. */
+    String library(Source s, String type) {
+        String t = raw(type), head = t.contains(".") ? t.substring(0, t.indexOf('.')) : t, rest = t.substring(head.length()).replace('.', '$');
+        if (t.isEmpty() || t.matches("[a-z]+")) return null;
+        if (Character.isLowerCase(head.charAt(0))) return known(s, t) ? t : null;
+        List<Imports.Import> im = new Imports(s.text, s.groovy, s.pkg()).list;
+        for (Imports.Import i : im) if (!i.isStatic() && !i.star() && i.simple().equals(head)) {
+            String n = i.name() + rest;
+            for (; !known(s, n); n = n.substring(0, n.lastIndexOf('.')) + "$" + n.substring(n.lastIndexOf('.') + 1)) if (!n.contains(".") || n.substring(0, n.lastIndexOf('.')).isEmpty()) return null;
+            return n;
+        }
+        for (Imports.Import i : im) if (!i.isStatic() && i.star() && known(s, i.name().substring(0, i.name().length() - 1) + head + rest)) return i.name().substring(0, i.name().length() - 1) + head + rest;
+        return null;
+    }
+
+    private boolean known(Source s, String n) { return engine.library.names(s.scope).getOrDefault(Sym.simple(n), List.of()).contains(n); }
+
     Decl decl(String binary) {
         Source x = engine.sources.type(null, binary);
         return x == null ? null : Decl.type(engine.decls(x), binary);
