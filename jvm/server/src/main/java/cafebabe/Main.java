@@ -445,7 +445,9 @@ public final class Main {
                 if (d != null) { fetched.add(gav(d)); download(d, true); }
                 yield d == null ? "" : d.artifactId();
             }
+            case "cafebabe/stepTargets" -> cafebabe.debug.StepTargets.of(engine, s, J.num(p, "line", 0));
             case "cafebabe/tests" -> Tests.of(engine, s);
+            case "cafebabe/testClasses" -> Tests.runnable(engine, s, J.str(p, "type"));
             case "cafebabe/counterpart" -> J.arr(Tests.counterpart(engine, s), x -> x.path.toString());
             case "cafebabe/createTest" -> Tests.create(engine, s, J.str(p, "type", s.topLevel().isEmpty() ? s.base() : s.topLevel().get(0)), J.str(p, "framework"));
             case "cafebabe/fqn" -> {

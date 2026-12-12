@@ -17,8 +17,9 @@ import java.util.*;
 /** Debug Adapter Protocol server for one session, speaking JDI to the debuggee. */
 public final class DebugServer {
     /** Frames and stepping targets that belong to language or test machinery rather than to the user. */
-    private static final String[] INTERNAL = {"org.codehaus.groovy.*", "org.apache.groovy.*", "groovy.lang.*", "groovy.util.*", "java.lang.reflect.*", "java.lang.invoke.*", "jdk.internal.*", "sun.*", "com.sun.proxy.*", "org.spockframework.*", "org.junit.*", "cafebabe.runner.*", "jdk.proxy*"};
-    private static final String[] NO_STEP = {"java.*", "javax.*", "jdk.*", "sun.*", "com.sun.*"};
+    private static final String[] MACHINERY = {"org.codehaus.groovy.*", "org.apache.groovy.*", "groovy.lang.*", "groovy.util.*", "org.spockframework.*", "org.junit.*", "cafebabe.runner.*", "com.sun.proxy.*", "jdk.proxy*"};
+    private static final String[] REFLECTION = {"java.lang.reflect.*", "java.lang.invoke.*"};
+    private static final String[] JDK = {"java.*", "javax.*", "jdk.*", "sun.*", "com.sun.*"};
 
     private final Engine engine;
     private final ServerSocket server;
@@ -96,6 +97,10 @@ public final class DebugServer {
                     r.addProperty("message", e instanceof VMDisconnectedException ? "The program has ended" : String.valueOf(e.getMessage()));
                 }
                 io.send(r);
+                // Only now: a client that learns of the next stop before the reply to its step would take the program for running.
+                Runnable go = resumption;
+                resumption = null;
+                if (go != null) try { go.run(); } catch (VMDisconnectedException e) { Log.info("dap " + c + ": " + e); }
                 if (c.equals("initialize")) event("initialized", null);
                 if (c.equals("disconnect")) break;
             }
@@ -105,6 +110,9 @@ public final class DebugServer {
             try { if (vm != null) vm.dispose(); } catch (RuntimeException ignored) { }
         }
     }
+
+    /** Lets the program continue once the request that asked for it is answered. */
+    private Runnable resumption;
 
     private void event(String n, JsonObject body) { io.send(J.obj("type", "event", "event", n, "body", body)); }
 
@@ -126,7 +134,7 @@ public final class DebugServer {
                 exceptions();
                 return null;
             case "configurationDone":
-                events();
+                resumption = this::events;
                 return null;
             case "threads":
                 return J.obj("threads", J.arr(vm.allThreads(), t -> J.obj("id", t.uniqueID(), "name", t.name())));
@@ -135,16 +143,12 @@ public final class DebugServer {
             case "scopes":
                 return scopes(J.num(a, "frameId", 0));
             case "variables":
-                return J.obj("variables", variables(handles.get(J.num(a, "variablesReference", 1) - 1), J.num(a, "start", 0), J.num(a, "count", 0)));
+                return J.obj("variables", variables(J.num(a, "variablesReference", 1) - 1, J.num(a, "start", 0), J.num(a, "count", 0)));
             case "setVariable": {
-                Object h = handles.get(J.num(a, "variablesReference", 1) - 1);
-                Object[] f = h instanceof Object[] x ? x : frames.get(frames.size() - 1);
-                Evaluator e = evaluator(f);
-                String n = J.str(a, "name");
-                Value v = guarded(() -> e.eval(J.str(a, "value")));
-                if (h instanceof Object[]) guarded(() -> e.eval(n + " = " + J.str(a, "value")));
-                else if (h instanceof ArrayReference r) r.setValue(Integer.parseInt(n.replaceAll("\\D", "")), v);
-                else if (h instanceof ObjectReference o) o.setValue(o.referenceType().fieldByName(n), v);
+                int ref = J.num(a, "variablesReference", 1) - 1;
+                Object h = handles.get(ref);
+                Object[] f = h instanceof Object[] x ? x : frames.get(J.num(a, "frameId", 1) - 1);
+                Value v = guarded(() -> set(ref, h, J.str(a, "name"), J.str(a, "value"), evaluator(f)));
                 return J.obj("value", show(v, f), "variablesReference", ref(v));
             }
             case "evaluate": {
@@ -157,16 +161,18 @@ public final class DebugServer {
                 if (exception == null) return J.obj("exceptionId", "none", "breakMode", "always");
                 Object[] f = frames.isEmpty() ? null : frames.get(0);
                 String d = f == null ? "" : guarded(() -> { Value m = evaluator(f).call(exception, exception.referenceType(), "getMessage", List.of()); return m instanceof StringReference s ? s.value() : ""; });
-                return J.obj("exceptionId", exception.referenceType().name(), "description", d, "breakMode", "always");
+                return J.obj("exceptionId", exception.referenceType().name(), "description", d, "breakMode", "always", "details", J.obj("typeName", exception.referenceType().name()));
             }
             case "continue":
-                resume();
+                vm.eventRequestManager().deleteEventRequests(new ArrayList<>(vm.eventRequestManager().stepRequests()));
+                unwalk();
+                resumption = this::resume;
                 return J.obj("allThreadsContinued", true);
             case "next":
                 step(thread(a), StepRequest.STEP_OVER);
                 return null;
             case "stepIn":
-                step(thread(a), StepRequest.STEP_INTO);
+                into(thread(a), a.has("target") ? J.sub(a, "target") : null);
                 return null;
             case "stepOut":
                 step(thread(a), StepRequest.STEP_OUT);
@@ -183,13 +189,14 @@ public final class DebugServer {
                 Object[] f = frames.get(J.num(a, "frameId", 1) - 1);
                 ThreadReference t = (ThreadReference) f[0];
                 t.popFrames(t.frame((int) f[1]));
-                step(t, StepRequest.STEP_INTO);
+                unwalk();
+                into(t, null);
                 return null;
             }
             case "redefineClasses":
                 return redefine(J.strs(a, "classes"));
             case "terminate":
-                vm.exit(143);
+                resumption = () -> { try { vm.exit(143); } catch (VMDisconnectedException ignored) { } };
                 return null;
             case "disconnect":
                 if (vm != null && J.bool(a, "terminateDebuggee", false)) try { vm.exit(143); } catch (VMDisconnectedException ignored) { }
@@ -222,7 +229,39 @@ public final class DebugServer {
         return vm.allThreads().stream().filter(t -> t.uniqueID() == id).findFirst().orElseThrow(() -> new IllegalStateException("The thread has ended"));
     }
 
+    /** Changes a local variable, field, array or list element, or map value. */
+    private Value set(int ref, Object h, String n, String text, Evaluator e) throws Exception {
+        if (h instanceof Object[]) {
+            if (n.equals("this") || n.equals("exception")) throw new Evaluator.Failed(n + " cannot be changed");
+            return e.eval(n + " = (" + text + ")");
+        }
+        Value v = e.eval(text);
+        Map<String, Value> keys = mapKeys.get(ref);
+        if (h instanceof ArrayReference r) {
+            r.setValue(index(n), e.coerce(((ArrayType) r.referenceType()).componentTypeName(), v));
+        } else if (keys != null) {
+            if (!keys.containsKey(n)) throw new Evaluator.Failed("No such entry");
+            e.call((ObjectReference) h, ((ObjectReference) h).referenceType(), "put", Arrays.asList(keys.get(n), v));
+        } else {
+            ObjectReference o = (ObjectReference) h;
+            if (is(o, "java.util.List")) {
+                e.call(o, o.referenceType(), "set", Arrays.asList(vm.mirrorOf(index(n)), v));
+            } else {
+                Field x = o.referenceType().fieldByName(n);
+                if (x == null) throw new Evaluator.Failed("This value cannot be changed");
+                o.setValue(x, e.coerce(x.typeName(), v));
+            }
+        }
+        return v;
+    }
+
+    private static int index(String n) {
+        if (!n.matches("\\[\\d+]")) throw new Evaluator.Failed("This value cannot be changed");
+        return Integer.parseInt(n.substring(1, n.length() - 1));
+    }
+
     private void clear() {
+        mapKeys.clear();
         handles.clear();
         frames.clear();
     }
@@ -299,6 +338,7 @@ public final class DebugServer {
                 BreakpointRequest r = vm.eventRequestManager().createBreakpointRequest(l);
                 r.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
                 r.putProperty("bp", b);
+                r.putProperty("path", path);
                 r.enable();
                 installed.get(path).add(r);
             }
@@ -311,21 +351,205 @@ public final class DebugServer {
         if (!caught && !uncaught) return;
         ExceptionRequest r = vm.eventRequestManager().createExceptionRequest(null, caught, uncaught);
         r.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
-        if (caught) for (String x : INTERNAL) r.addClassExclusionFilter(x);
-        if (caught) for (String x : NO_STEP) r.addClassExclusionFilter(x);
+        if (caught) for (String x : MACHINERY) r.addClassExclusionFilter(x);
+        if (caught) for (String x : JDK) r.addClassExclusionFilter(x);
         r.enable();
     }
 
+    /** Steps until a frame of the wanted call, or of any call with code to look at, is reached. */
+    private static final class Walk {
+        ThreadReference thread;
+        Method from;
+        int depth, line, left;
+        String name, owner;
+        /** The only call of the line: whatever else runs for it is good too. */
+        boolean only;
+        /** Groovy's dispatch runs through JDK code itself, so JDK methods are reached with breakpoints instead of steps. */
+        boolean groovy, entry;
+    }
+
+    private Walk walk;
+
+    private void into(ThreadReference t, JsonObject target) throws IncompatibleThreadStateException {
+        Walk w = new Walk();
+        Location l = t.frame(0).location();
+        w.thread = t;
+        w.depth = t.frameCount();
+        w.from = l.method();
+        w.line = l.lineNumber();
+        w.groovy = groovy(l);
+        if (target != null) {
+            w.name = J.str(target, "name");
+            w.owner = J.str(target, "owner");
+            w.left = J.num(target, "nth", 1);
+            w.only = J.bool(target, "only", false);
+        }
+        w.entry = w.groovy && w.name != null && jdk(w.owner);
+        walk = w;
+        if (w.entry) entries(w);
+        request(t, w.entry ? StepRequest.STEP_OVER : StepRequest.STEP_INTO);
+        resumption = this::resume;
+    }
+
+    /** The next step of a walk, or 0 when it has arrived. */
+    private int next(StepEvent s) throws IncompatibleThreadStateException {
+        Walk w = walk;
+        if (w == null || w.entry || !w.thread.equals(s.thread())) return 0;
+        Method m = s.location().method();
+        String cls = m.declaringType().name();
+        int depth = s.thread().frameCount();
+        if (depth <= w.depth) // back from a call that was not it
+            return depth == w.depth && m.equals(w.from) && s.location().lineNumber() == w.line ? StepRequest.STEP_INTO : 0;
+        boolean jdk = jdk(cls);
+        if (jdk && (!direct(w) || implicit(m, w))) return StepRequest.STEP_OUT;
+        boolean it = w.name != null && (m.name().equals(w.name) && (!m.isConstructor() || cls.equals(w.owner)) || lambda(w, m));
+        if (it ? --w.left > 0 : w.name != null && (jdk || !w.only)) return StepRequest.STEP_OUT;
+        if (m.isBridge()) { if (it) w.left++; return StepRequest.STEP_INTO; }
+        return !it && generated(s.location()) ? StepRequest.STEP_OUT : 0;
+    }
+
+    /** Whether the line itself made the current call, not something the JVM or a library runs on the way. */
+    private static boolean direct(Walk w) throws IncompatibleThreadStateException {
+        for (int i = w.thread.frameCount() - w.depth - 1; i > 0; i--) {
+            Method m = w.thread.frame(i).location().method();
+            if (!m.isBridge() && !proxy(m)) return false;
+        }
+        return true;
+    }
+
+    /** Whether the wanted call led to a lambda or method reference, whose code has a name of its own. */
+    private static boolean lambda(Walk w, Method m) throws IncompatibleThreadStateException {
+        if (!direct(w)) return false;
+        Method first = w.thread.frame(w.thread.frameCount() - w.depth - 1).location().method();
+        return m.name().startsWith("lambda$") || proxy(first) && first.name().equals(w.name);
+    }
+
+    private static boolean proxy(Method m) { return m.declaringType().name().contains("$$Lambda"); }
+
+    /** JDK code that runs for a line without being written there: class loading, boxing, the constructor of Object. */
+    private static boolean implicit(Method m, Walk w) {
+        String cls = m.declaringType().name();
+        if (cls.equals(w.owner) && m.name().equals(w.name)) return false;
+        if (m.isStaticInitializer() || m.isConstructor() && cls.equals("java.lang.Object")) return true;
+        if (BOXES.contains(cls) && (m.name().equals("valueOf") || m.name().endsWith("Value"))) return true;
+        for (ClassType c = m.declaringType() instanceof ClassType x ? x : null; c != null; c = c.superclass()) if (c.name().equals("java.lang.ClassLoader")) return true;
+        return false;
+    }
+
+    private static final Set<String> BOXES = Set.of("java.lang.Integer", "java.lang.Long", "java.lang.Boolean", "java.lang.Double", "java.lang.Float", "java.lang.Character", "java.lang.Byte", "java.lang.Short");
+
+    private static boolean groovy(Location l) {
+        try { return l.sourceName().endsWith(".groovy"); } catch (AbsentInformationException e) { return false; }
+    }
+
+    /** Breakpoints for one step: the wanted method in every loaded class the receiver can have. */
+    private void entries(Walk w) {
+        List<ReferenceType> owners = vm.classesByName(w.owner);
+        if (owners.isEmpty()) {
+            ClassPrepareRequest r = vm.eventRequestManager().createClassPrepareRequest();
+            r.addClassFilter(w.owner);
+            r.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
+            r.putProperty("entry", w);
+            r.enable();
+            return;
+        }
+        Set<ReferenceType> types = new LinkedHashSet<>();
+        for (ReferenceType o : owners) subtypes(o, types, w.name.equals("<init>"));
+        Set<Method> methods = new LinkedHashSet<>();
+        for (ReferenceType o : types) for (Method m : o.methodsByName(w.name)) if (!m.isConstructor() || m.declaringType().equals(o)) methods.add(m);
+        for (Method m : methods) {
+            if (m.isAbstract() || m.isNative() || m.isBridge() || m.location() == null) continue;
+            BreakpointRequest r = vm.eventRequestManager().createBreakpointRequest(m.location());
+            r.addThreadFilter(w.thread);
+            r.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
+            r.putProperty("entry", w);
+            r.enable();
+        }
+    }
+
+    private static void subtypes(ReferenceType t, Set<ReferenceType> into, boolean self) {
+        if (!into.add(t) || self) return;
+        if (t instanceof InterfaceType i) {
+            i.subinterfaces().forEach(x -> subtypes(x, into, false));
+            i.implementors().forEach(x -> subtypes(x, into, false));
+        } else if (t instanceof ClassType c) c.subclasses().forEach(x -> subtypes(x, into, false));
+    }
+
+    private boolean entered(Walk w) {
+        try {
+            if (w != walk) return false;
+            if (w.thread.frameCount() - w.depth != 1) { // Groovy's first call of a site comes from its dispatch code
+                Method by = w.thread.frame(1).location().method();
+                String cls = by.declaringType().name();
+                boolean dispatch = cls.endsWith(".IndyInterface") && (by.name().equals("fromCache") || by.name().equals("selectMethod"))
+                    || by.name().startsWith("invoke") && (cls.startsWith("java.lang.invoke.") || cls.startsWith("java.lang.reflect.") || cls.startsWith("jdk.internal.reflect."));
+                if (!dispatch) return false;
+                for (int i = w.thread.frameCount() - w.depth - 1; i > 0; i--) if (!internal(w.thread.frame(i).location().declaringType().name())) return false;
+            }
+            return --w.left <= 0;
+        } catch (IncompatibleThreadStateException e) { return false; }
+    }
+
+    /** Ends a step that is under way. */
+    private void unwalk() {
+        if (walk != null && walk.entry) {
+            EventRequestManager m = vm.eventRequestManager();
+            m.deleteEventRequests(m.breakpointRequests().stream().filter(r -> r.getProperty("entry") != null).toList());
+            m.deleteEventRequests(m.classPrepareRequests().stream().filter(r -> r.getProperty("entry") != null).toList());
+        }
+        walk = null;
+    }
+
+    /** Lombok's methods have the line of their annotation. */
+    private boolean generated(Location l) {
+        Source s = engine.sources.type(null, l.declaringType().name());
+        if (s == null || l.lineNumber() < 1 || l.lineNumber() > s.text.lineCount()) return false;
+        String text = s.text.lineText(l.lineNumber() - 1).strip(), n = l.method().isConstructor() ? Sym.simple(l.declaringType().name()) : l.method().name();
+        return text.startsWith("@") && !text.contains(" " + n + "(");
+    }
+
+    /** Generated code is shown where it comes from: an accessor or builder method at its field. */
+    private int line(Location l) {
+        if (!generated(l)) return l.lineNumber();
+        Method m = l.method();
+        Engine.Found f = engine.find(null, Sym.method(l.declaringType().name(), m.name(), m.argumentTypeNames()));
+        return f == null ? l.lineNumber() : f.text().line(f.decl().span.start()) + 1;
+    }
+
+    private static boolean matches(String[] patterns, String cls) {
+        for (String p : patterns) if (cls.startsWith(p.substring(0, p.length() - 1))) return true;
+        return false;
+    }
+
+    private static boolean jdk(String cls) { return matches(JDK, cls); }
+
+    /** Groovy, Spock and JUnit machinery, which is never what somebody wants to step into. */
+    static boolean machinery(String cls) { return matches(MACHINERY, cls); }
+
     private void step(ThreadReference t, int depth) {
+        unwalk();
+        request(t, depth);
+        resumption = this::resume;
+    }
+
+    private void request(ThreadReference t, int depth) {
         vm.eventRequestManager().deleteEventRequests(vm.eventRequestManager().stepRequests().stream().filter(s -> s.thread().equals(t)).toList());
         StepRequest r = vm.eventRequestManager().createStepRequest(t, StepRequest.STEP_LINE, depth);
+        Walk w = walk;
+        // Stepping into leads to the JDK as well, and so does going on from there. A step that ends in the project's
+        // code, such as the end of a lambda, goes back to the project's code.
+        boolean jdk = w != null ? !w.groovy : inJdk(t);
         // With exclusions, stepping into a dynamic Groovy call runs through the dispatch code to the real target.
-        for (String x : INTERNAL) r.addClassExclusionFilter(x);
-        for (String x : NO_STEP) r.addClassExclusionFilter(x);
+        for (String x : MACHINERY) r.addClassExclusionFilter(x);
+        for (String x : REFLECTION) if (w == null || w.owner == null || !matches(new String[]{x}, w.owner)) r.addClassExclusionFilter(x);
+        if (!jdk) for (String x : JDK) r.addClassExclusionFilter(x);
         r.addCountFilter(1);
         r.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
         r.enable();
-        resume();
+    }
+
+    private static boolean inJdk(ThreadReference t) {
+        try { return jdk(t.frame(0).location().declaringType().name()); } catch (IncompatibleThreadStateException e) { return false; }
     }
 
     private void events() {
@@ -357,18 +581,21 @@ public final class DebugServer {
     /** Non-null when the program should stop here. */
     private Stop event(Event e) {
         switch (e) {
+            case ClassPrepareEvent c when c.request().getProperty("entry") instanceof Walk w -> { if (w == walk) entries(w); }
             case ClassPrepareEvent c -> breakpoints.forEach((p, bs) -> {
                 for (String n : classes(Path.of(p))) if (c.referenceType().name().equals(n) || c.referenceType().name().startsWith(n + "$")) for (JsonObject b : bs) install(p, c.referenceType(), b);
             });
+            case BreakpointEvent b when b.request().getProperty("entry") instanceof Walk w -> { return entered(w) ? new Stop("step", b.thread(), null) : null; }
             case BreakpointEvent b -> {
                 if (evaluating) return null;
                 JsonObject q = (JsonObject) b.request().getProperty("bp");
+                String path = (String) b.request().getProperty("path");
                 Object[] f = {b.thread(), 0};
                 String cond = J.str(q, "condition"), hit = J.str(q, "hitCondition"), log = J.str(q, "logMessage");
                 try {
                     if (cond != null && !cond.isBlank() && !Evaluator.truth(guarded(() -> evaluator(f).eval(cond)))) return null;
                 } catch (Exception x) {
-                    event("output", J.obj("category", "console", "output", "Breakpoint condition failed: " + x.getMessage() + "\n"));
+                    event("output", J.obj("category", "console", "output", "Breakpoint condition failed: " + x.getMessage() + "\n", "source", J.obj("path", path), "line", q.get("line")));
                 }
                 int n = hits.merge(b.request(), 1, Integer::sum);
                 if (hit != null && !hit.isBlank()) {
@@ -384,13 +611,17 @@ public final class DebugServer {
                             return java.util.regex.Matcher.quoteReplacement("<" + x.getMessage() + ">");
                         }
                     });
-                    event("output", J.obj("category", "console", "output", text + "\n"));
+                    event("output", J.obj("category", "console", "output", text + "\n", "source", J.obj("path", path), "line", q.get("line")));
                     return null;
                 }
                 return new Stop("breakpoint", b.thread(), null);
             }
             case StepEvent s -> {
                 vm.eventRequestManager().deleteEventRequest(s.request());
+                try {
+                    int depth = next(s);
+                    if (depth != 0) { request(s.thread(), depth); return null; }
+                } catch (IncompatibleThreadStateException x) { Log.info("dap step: " + x); }
                 return new Stop("step", s.thread(), null);
             }
             case ExceptionEvent x -> {
@@ -405,6 +636,7 @@ public final class DebugServer {
     }
 
     private void stopped(Stop s) {
+        unwalk();
         clear();
         suspended = true;
         event("stopped", J.obj("reason", s.reason, "threadId", s.thread.uniqueID(), "allThreadsStopped", true, "text", s.text));
@@ -413,11 +645,11 @@ public final class DebugServer {
     // ---- inspection
 
     private static boolean internal(String cls) {
-        for (String p : INTERNAL) if (cls.startsWith(p.substring(0, p.length() - 1))) return true;
-        return false;
+        return matches(MACHINERY, cls) || matches(REFLECTION, cls) || cls.startsWith("jdk.internal.") || cls.startsWith("sun.");
     }
 
     private JsonObject stack(ThreadReference t, int start, int levels) throws IncompatibleThreadStateException {
+        JsonObject spock = start == 0 ? spock(t) : null; // runs code, which would invalidate the frames below
         List<StackFrame> all = t.frames();
         JsonArray out = new JsonArray();
         int total = 0;
@@ -430,17 +662,67 @@ public final class DebugServer {
             frames.add(new Object[] {t, i});
             Path p = path(cls);
             String m = l.method().name();
-            out.add(J.obj("id", frames.size(), "name", frameName(l.declaringType(), m), "line", Math.max(0, l.lineNumber()), "column", 1,
-                    "source", p == null ? J.obj("name", cls) : J.obj("name", p.getFileName().toString(), "path", p.toString()), "presentationHint", p == null || engine.library.contains(p) ? "subtle" : "normal"));
+            out.add(J.obj("id", frames.size(), "name", frameName(l.declaringType(), m, spock == null ? null : J.str(spock, "feature")), "start", start(l.method()), "class", cls, "line", Math.max(0, line(l)), "column", 1,
+                    "source", p == null || l.lineNumber() < 1 ? null : J.obj("name", p.getFileName().toString(), "path", p.toString()), "presentationHint", p == null || engine.library.contains(p) ? "subtle" : "normal"));
         }
-        return J.obj("stackFrames", out, "totalFrames", total);
+        return J.obj("stackFrames", out, "totalFrames", total, "spock", spock);
+    }
+
+    /** First line of the method's code; the client looks for variables between it and the current line. */
+    private static Integer start(Method m) {
+        try {
+            return m.allLineLocations().stream().mapToInt(Location::lineNumber).filter(x -> x > 0).min().orElse(0);
+        } catch (AbsentInformationException e) {
+            return null;
+        }
+    }
+
+    /** The running feature and its row of the data table; null outside Spock. */
+    private JsonObject spock(ThreadReference t) {
+        try {
+            int at = -1;
+            for (int i = 0; i < t.frameCount() && at < 0; i++) if (t.frame(i).location().method().name().startsWith("$spock_feature_")) at = i;
+            if (at < 0) return null;
+            Object[] f = {t, at};
+            ObjectReference spec = t.frame(at).thisObject();
+            return guarded(() -> {
+                Evaluator e = evaluator(f);
+                ObjectReference it = get(e, get(e, spec, "getSpecificationContext"), "getCurrentIteration"), feature = get(e, it, "getFeature");
+                JsonObject o = J.obj("spec", spec.referenceType().name().replaceAll("^.*\\.", ""), "feature", e.string(e.call(feature, feature.referenceType(), "getName", List.of())));
+                if (!Evaluator.truth(e.call(feature, feature.referenceType(), "isParameterized", List.of()))) return o;
+                o.addProperty("row", ((IntegerValue) e.call(it, it.referenceType(), "getIterationIndex", List.of())).value() + 1);
+                JsonArray values = new JsonArray();
+                entries(get(e, it, "getDataVariables"), f, (k, v) -> { if (values.size() < 12) values.add(J.obj("name", e.string(k), "value", show(v, f))); });
+                o.add("values", values);
+                return o;
+            });
+        } catch (Exception e) { // an older Spock, or a thread that cannot run code now
+            Log.info("dap spock: " + e);
+            return null;
+        }
+    }
+
+    private static ObjectReference get(Evaluator e, ObjectReference o, String getter) { return (ObjectReference) e.call(o, o.referenceType(), getter, List.of()); }
+
+    private void entries(ObjectReference map, Object[] f, java.util.function.BiConsumer<Value, Value> each) throws Exception {
+        guarded(() -> {
+            Evaluator ev = evaluator(f);
+            ObjectReference set = get(ev, map, "entrySet");
+            for (Value x : ((ArrayReference) ev.call(set, set.referenceType(), "toArray", List.of())).getValues().stream().limit(MOST).toList()) {
+                ObjectReference en = (ObjectReference) x;
+                each.accept(ev.call(en, en.referenceType(), "getKey", List.of()), ev.call(en, en.referenceType(), "getValue", List.of()));
+            }
+            return null;
+        });
     }
 
     /** Readable names for Spock features and closures. */
-    private static String frameName(ReferenceType t, String m) {
+    private static String frameName(ReferenceType t, String m, String feature) {
         String cls = t.name().substring(t.name().lastIndexOf('.') + 1);
         if (m.startsWith("$spock_feature_")) {
-            return cls + "." + m.replaceFirst("^\\$spock_feature_(\\d+)_(\\d+).*", "feature #$2") ;
+            if (feature != null) return feature;
+            String n = m.replaceFirst("^\\$spock_feature_\\d+_(\\d+).*", "$1");
+            return cls + ".feature #" + n;
         }
         if (m.equals("doCall") && cls.contains("closure")) return cls.replaceAll("\\$_.*", "") + ".{closure}";
         return cls.replaceAll("\\$_.*_closure.*", "") + "." + m;
@@ -469,6 +751,11 @@ public final class DebugServer {
         return new Evaluator(t, (int) f[1], pk);
     }
 
+    /** Most elements of a collection shown at once. */
+    private static final int MOST = 200;
+    /** Keys behind the names of a map's entries, by the map's handle. */
+    private final Map<Integer, Map<String, Value>> mapKeys = new HashMap<>();
+
     private interface Work<T> { T run() throws Exception; }
 
     /** Breakpoints hit by evaluated code must not stop the session. */
@@ -493,13 +780,13 @@ public final class DebugServer {
             if (v == null) return "null";
             if (v instanceof StringReference s) { String x = s.value(); return "\"" + (x.length() > 2000 ? x.substring(0, 2000) + "…" : x) + "\""; }
             if (v instanceof CharValue c) return "'" + c.value() + "'";
-            if (v instanceof ArrayReference a) return a.type().name().replaceFirst("\\[]", "[" + a.length() + "]");
+            if (v instanceof ArrayReference a) return a.type().name().replaceFirst("^.*\\.", "").replaceFirst("\\[]", "[" + a.length() + "]");
             if (!(v instanceof ObjectReference o)) return v.toString();
             String n = o.referenceType().name(), sn = n.substring(n.lastIndexOf('.') + 1);
             boolean en = o.referenceType() instanceof ClassType c && c.isEnum();
             if (f == null) return sn + "@" + o.uniqueID();
             if (simple(o) || en || n.equals("org.codehaus.groovy.runtime.GStringImpl")) return guarded(() -> evaluator(f).string(o));
-            if (is(o, "java.util.Collection") || is(o, "java.util.Map")) return sn + " size=" + guarded(() -> evaluator(f).call(o, o.referenceType(), "size", List.of()));
+            if (is(o, "java.util.Collection") || is(o, "java.util.Map")) return sn + " (" + guarded(() -> evaluator(f).call(o, o.referenceType(), "size", List.of())) + ")";
             // A custom toString() says more than an identity.
             Method ts = o.referenceType() instanceof ClassType c ? c.concreteMethodByName("toString", "()Ljava/lang/String;") : null;
             if (ts != null && !ts.declaringType().name().equals("java.lang.Object") && !n.startsWith("java.lang.Thread")) { String x = guarded(() -> evaluator(f).string(o)); return x.length() > 300 ? x.substring(0, 300) + "…" : x; }
@@ -522,13 +809,13 @@ public final class DebugServer {
         return J.obj("name", n, "value", show(u, f), "type", u == null ? type : u.type().name(), "variablesReference", ref(u), "evaluateName", n.matches("[\\w$]+") ? n : null);
     }
 
-    private JsonArray variables(Object h, int start, int count) throws Exception {
+    private JsonArray variables(int ref, int start, int count) throws Exception {
+        Object h = handles.get(ref);
         JsonArray out = new JsonArray();
         Object[] f = h instanceof Object[] x ? x : frames.isEmpty() ? null : frames.get(0);
         if (h instanceof Object[]) {
             ThreadReference t = (ThreadReference) f[0];
             StackFrame fr = t.frame((int) f[1]);
-            if (exception != null && (int) f[1] == 0) out.add(variable("exception", exception, f, ""));
             ObjectReference self = fr.thisObject();
             Map<String, Value> vals = new LinkedHashMap<>();
             Map<String, String> types = new HashMap<>();
@@ -541,31 +828,37 @@ public final class DebugServer {
             }
             try {
                 for (LocalVariable v : fr.visibleVariables()) if (!v.name().contains("$")) { vals.put(v.name(), fr.getValue(v)); types.put(v.name(), v.typeName()); }
-            } catch (AbsentInformationException e) {
+            } catch (AbsentInformationException | NativeMethodException e) {
                 List<Value> as = fr.getArgumentValues();
                 for (int i = 0; i < as.size(); i++) vals.put("arg" + i, as.get(i));
             }
+            // Showing a value may run its toString(), after which the frame above is no longer valid.
+            if (exception != null && (int) f[1] == 0) out.add(variable("exception", exception, f, ""));
             vals.forEach((k, v) -> out.add(variable(k, v, f, types.getOrDefault(k, ""))));
             return out;
         }
         if (h instanceof ArrayReference a) {
-            int n = Math.min(count > 0 ? count : 200, a.length() - start);
+            int n = Math.min(count > 0 ? count : MOST, a.length() - start);
             if (n > 0) { int i = start; for (Value v : a.getValues(start, n)) out.add(variable("[" + i++ + "]", v, f, "")); }
+            if (count == 0) more(out, a.length() - start);
             return out;
         }
         ObjectReference o = (ObjectReference) h;
-        if (f != null && is(o, "java.util.Map") && guarded(() -> { Evaluator ev = evaluator(f); return ev.call((ObjectReference) ev.call(o, o.referenceType(), "entrySet", List.of()), ((ObjectReference) ev.call(o, o.referenceType(), "entrySet", List.of())).referenceType(), "toArray", List.of()); }) instanceof ArrayReference es) {
-            for (Value e : es.getValues(0, Math.min(200, es.length()))) {
-                ObjectReference en = (ObjectReference) e;
-                Value k = guarded(() -> evaluator(f).call(en, en.referenceType(), "getKey", List.of())), v = guarded(() -> evaluator(f).call(en, en.referenceType(), "getValue", List.of()));
+        if (f != null && is(o, "java.util.Map")) {
+            Map<String, Value> keys = new HashMap<>();
+            entries(o, f, (k, v) -> {
                 JsonObject j = variable(show(k, f), v, f, "");
                 j.remove("evaluateName");
+                keys.put(J.str(j, "name"), k);
                 out.add(j);
-            }
+            });
+            mapKeys.put(ref, keys);
+            more(out, size(o, f));
             return out;
         }
         if (f != null && is(o, "java.util.Collection") && guarded(() -> evaluator(f).call(o, o.referenceType(), "toArray", List.of())) instanceof ArrayReference es) {
-            for (int i = 0; i < Math.min(200, es.length()); i++) out.add(variable("[" + i + "]", es.getValue(i), f, ""));
+            for (int i = 0; i < Math.min(MOST, es.length()); i++) out.add(variable("[" + i + "]", es.getValue(i), f, ""));
+            more(out, es.length());
             return out;
         }
         for (Field x : o.referenceType().allFields()) {
@@ -574,6 +867,12 @@ public final class DebugServer {
             out.add(variable(x.name(), o.getValue(x), f, x.typeName()));
         }
         return out;
+    }
+
+    private int size(ObjectReference o, Object[] f) throws Exception { return ((IntegerValue) guarded(() -> evaluator(f).call(o, o.referenceType(), "size", List.of()))).value(); }
+
+    private static void more(JsonArray out, int total) {
+        if (total > out.size()) out.add(J.obj("name", "…", "value", (total - out.size()) + " more", "type", "", "variablesReference", 0));
     }
 
     /** Hot swap from the output directories. */

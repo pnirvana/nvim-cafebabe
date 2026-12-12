@@ -2,7 +2,7 @@
 
 Java, Groovy, Spock, Maven, Spring and Lombok support for Neovim, built around its own language server. One symbol model covers
 all languages, so navigation, references and renames cross between Java, Groovy and specs. No jdtls, no
-groovy-language-server, no neotest. `nvim-dap` is used as the debugger's front end.
+groovy-language-server, no neotest. The debugger has its own window; `nvim-dap` connects it.
 
 ## Install (LazyVim)
 
@@ -61,8 +61,10 @@ marked executable. Opening a project runs its Maven build setup, so only open pr
 - **Build**: incremental, mixed Java and Groovy, with the project's own Groovy version, into Maven's `target`.
   Errors go to the quickfix list.
 - **Tests**: JUnit 3 to 6, Spock and TestNG, started without Maven. Live tree, output per test, rerun of exactly what
-  failed, failures as diagnostics, watch mode.
-- **Debug**: main classes and tests; conditions, hit counts and log points; evaluation in Java and Groovy frames;
+  failed, failures as diagnostics, watch mode. Specifications and test classes that inherit tests; an abstract one
+  asks which of its classes should run.
+- **Debug**: main classes and tests in one [window](#debugging) with frames, variables, watches and console; values at
+  the end of the code lines; conditions, hit counts and log points; evaluation in Java and Groovy frames;
   stepping that skips Groovy and Spock internals; hot swap.
 - **Maven**: automatic import, lifecycle/plugins/dependencies/profiles window, where dependencies unfold down to the
   packages, classes and files in their jar, search over all dependencies including transitive ones, goals, completion and navigation in
@@ -90,7 +92,36 @@ In the Maven window `/` searches all dependencies, folded or not, and unfolds th
 `N` then go to the other places that need it. Grey entries are the ones Maven takes from another place in the tree,
 with `→` and the version used if it differs. `?` searches just the visible lines.
 
-`g?` lists the keys of the test and Maven windows.
+`g?` lists the keys of the test, Maven and debugger windows.
+
+## Debugging
+
+Set breakpoints with `<leader>db` and start with `<leader>jd` (main class) or `<leader>td` (nearest test). When the program
+pauses, the panel below the code shows frames on the left and variables on the right; while it runs, its console.
+`:Cafebabe debugger` or `<leader>du` opens and closes it.
+
+In the code, while paused:
+
+| Key | | Key | |
+|---|---|---|---|
+| `n` / `F8` | step over | `c` / `F9` | continue |
+| `i` / `F7` | step into, JDK and Lombok code included; asks which call if there are several | `r` | run to cursor |
+| `o` / `Shift-F8` | step out | `K` | evaluate under the cursor, or the selection |
+| `b` | toggle breakpoint | `B` | edit breakpoint: condition, hit count, log message |
+| `q` | stop; leaves an attached program running | `I` | your normal keys until the next stop |
+
+Your own mappings return as soon as the program continues. `debug = { keys = false }` keeps only the F keys.
+
+In the panel, `1` `2` `3` switch between Debugger, Console and Breakpoints. Moving through the frames shows the code and
+variables of each; library frames are folded. In the variables, Enter unfolds, `e` changes a value, `w` and `a` add
+watches, `x` removes one. `t` shows another thread, `R` runs a frame again. The list of breakpoints switches them on and
+off with Space, edits with `e` and deletes with `dd`; it also has the caught and uncaught exceptions.
+
+Stopped in a Spock feature, the title shows the row of the data table. A main class keeps its terminal as console, so
+input and colours work; log points appear next to it. A test's output is in the console and the test window.
+
+Other front ends such as nvim-dap-ui, nvim-dap-view and nvim-dap-virtual-text are kept out of Java and Groovy sessions and
+work as before for everything else. `debug = { ui = false }` hands the sessions back to them.
 
 ## Status
 
@@ -148,14 +179,16 @@ format = {
 - Groovy is dynamic: names that can't be resolved statically are reported as information, not as errors.
 - The built-in compiler runs no Maven plugins. Run `mvn generate-sources` once for generated code; output in
   `target/generated-sources` is picked up.
-- Hot swap can only replace method bodies, a limit of the JVM.
+- Hot swap can only replace method bodies, and the debugger cannot change `final` fields; both are limits of the JVM.
 
 ## Development
 
 ```
 cd jvm && mvn package                                    # build the server into dist/, run its Spock specs
 nvim --clean --headless -l tests/e2e.lua <path to nvim-dap>   # end-to-end test on testdata/sample
+nvim --clean --headless -l tests/debug.lua <path to nvim-dap> # the debugger window
 nvim --clean --headless -l tests/spring.lua             # the same for Spring and Lombok
+nvim --clean --headless -l tests/inheritance.lua <path to nvim-dap>  # specifications that extend others
 nvim --clean --headless -l tests/maven.lua mvnw 3.9.12   # one Maven version; options are listed in the file
 nvim --clean --headless -l tests/library.lua            # dependencies: sources, decompiled code, references
 nvim --clean --headless -l tests/indent.lua             # typing Spock code with indented labels

@@ -101,7 +101,11 @@ function M.start(spec, opts)
     local early = this.early
     this.early = {}
     for _, e in ipairs(early) do M.event(e) end
-    if r.port then require("cafebabe.dap").attach(r.port, spec.title) end
+    if r.port then
+      require("cafebabe.debugger").prepare("test", spec.title)
+      this.debug = config.debug.ui
+      require("cafebabe.dap").attach(r.port, spec.title, true)
+    end
   end)
 end
 
@@ -112,10 +116,34 @@ local function single(t)
   return { title = t.name, file = file(), methods = { t.class .. "#" .. t.name } }
 end
 
-function M.nearest(opts) nearest(function(t) M.start(single(t), opts) end) end
+--- An abstract class runs through the classes that extend it; asks which if there are several.
+local function concrete(t, opts)
+  server.request("cafebabe/testClasses", { uri = vim.uri_from_bufnr(0), type = t.class }, function(list)
+    if not list or #list == 0 then return ui.notify(t.class:match("[^.]+$") .. " is abstract and no class extends it", vim.log.levels.WARN) end
+    local function start(classes)
+      local names = vim.tbl_map(function(c) return t.kind == "class" and c.class or c.class .. "#" .. t.name end, classes)
+      local title = #classes == 1 and classes[1].name or t.class:match("[^.]+$")
+      if t.kind ~= "class" then title = title .. ": " .. t.name end
+      M.start({ title = title, file = classes[1].file, [t.kind == "class" and "classes" or "methods"] = names }, opts)
+    end
+    if #list == 1 then return start(list) end
+    local same = vim.iter(list):all(function(c) return c.module == list[1].module end)
+    local items = vim.list_extend(same and { { all = true } } or {}, list)
+    vim.ui.select(items, { prompt = "Run in", kind = "cafebabe", format_item = function(c) return c.all and ("All %d classes"):format(#list) or c.name end }, function(c)
+      if c then start(c.all and list or { c }) end
+    end)
+  end)
+end
+
+function M.nearest(opts)
+  nearest(function(t) if t.abstract then concrete(t, opts) else M.start(single(t), opts) end end)
+end
 
 function M.file(opts)
   nearest(function(_, tests)
+    local own = vim.tbl_filter(function(t) return not t.abstract end, tests)
+    if #own == 0 then return concrete(tests[1], opts) end
+    tests = own
     M.start({ title = vim.fn.expand("%:t:r"), file = file(), classes = vim.tbl_map(function(t) return t.class end, tests) }, opts)
   end)
 end
@@ -175,7 +203,7 @@ local function rollup(n)
 end
 
 local function fail_line(n)
-  local cls = n.class and n.class:gsub("%$.*", "")
+  local cls = n.home and n.home:gsub("%$.*", "")
   local simple = cls and cls:gsub("^.*%.", "")
   for l in (n.trace or ""):gmatch("[^\n]+") do
     local f, line = l:match("at .*%(([%w_$]+)%.%a+:(%d+)%)")
@@ -207,7 +235,7 @@ local function finished()
   for _, n in pairs(run.nodes) do
     local line = n.own == "failed" and n.class and fail_line(n)
     if line then
-      local cls = n.class:gsub("%$.*", "")
+      local cls = n.home:gsub("%$.*", "")
       by_file[cls] = by_file[cls] or {}
       table.insert(by_file[cls], { lnum = line - 1, col = 0, severity = vim.diagnostic.severity.ERROR, source = "test", message = n.name .. "\n" .. (n.message or n.type or "failed") })
     end
@@ -234,7 +262,7 @@ function M.event(e)
   local n = e.id and run.nodes[e.id]
   if e.event == "test" then
     if n then return end
-    n = { id = e.id, parent = run.nodes[e.parent] and e.parent or nil, name = e.name, class = e.class, method = e.method, container = e.container, children = {}, status = "pending" }
+    n = { id = e.id, parent = run.nodes[e.parent] and e.parent or nil, name = e.name, class = e.class, home = type(e.home) == "string" and e.home or e.class, method = e.method, container = e.container, children = {}, status = "pending" }
     run.nodes[e.id] = n
     table.insert(n.parent and run.nodes[n.parent].children or run.roots, e.id)
   elseif e.event == "start" and n then
@@ -248,10 +276,17 @@ function M.event(e)
       local k = n.method and n.class .. "#" .. n.method or n.class
       -- Iterations share their method's entry; one failure marks it.
       local m = n.parent and run.nodes[n.parent]
-      if not (m and m.method == n.method and n.method) then results[k] = { status = n.status, node = n } end
+      if not (m and m.method == n.method and n.method) then
+        results[k] = { status = n.status, node = n }
+        -- The feature of a base class has one entry for all the classes that run it.
+        local h = n.home ~= n.class and n.method and n.home .. "#" .. n.method
+        local before = h and results[h]
+        if h and not (before and before.run == run.id and before.status == "failed") then results[h] = { status = n.status, node = n, run = run.id } end
+      end
     end
   elseif e.event == "out" then
     run.log[#run.log + 1] = { id = e.id, text = e.text, err = e.err }
+    if run.debug then require("cafebabe.debugger").print(e.text, e.err and "err" or nil) end
   elseif e.event == "error" then
     run.error = e.message or e.text
     run.log[#run.log + 1] = { text = (e.trace or run.error or "") .. "\n", err = true }
@@ -320,7 +355,7 @@ end
 local function jump(n)
   if not n or not n.class then return end
   local line = n.own == "failed" and fail_line(n)
-  server.request("cafebabe/locate", { class = n.class }, function(r)
+  server.request("cafebabe/locate", { class = n.home }, function(r)
     if not r then return end
     ui.open(r.path, line)
     if line then return end
@@ -329,7 +364,7 @@ local function jump(n)
       discover(buf, function(tests)
         local function walk(list)
           for _, t in ipairs(list) do
-            if t.class == n.class and (t.name == n.method or not n.method and t.kind == "class") then pcall(vim.api.nvim_win_set_cursor, 0, { t.line + 1, 0 }) vim.cmd("normal! ^zz") return true end
+            if t.class == n.home and (t.name == n.method or not n.method and t.kind == "class") then pcall(vim.api.nvim_win_set_cursor, 0, { t.line + 1, 0 }) vim.cmd("normal! ^zz") return true end
             if walk(t.children or {}) then return true end
           end
         end

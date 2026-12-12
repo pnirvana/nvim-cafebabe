@@ -18,22 +18,43 @@ public final class Tests {
     public static JsonArray of(Engine e, Source s) {
         JsonArray out = new JsonArray();
         if (e.library.contains(s.path)) return out;
-        for (Decl d : e.decls(s)) if (d.isType()) { JsonObject o = type(s, d); if (o != null) out.add(o); }
+        for (Decl d : e.decls(s)) if (d.isType()) { JsonObject o = type(e, s, d); if (o != null) out.add(o); }
         return out;
     }
 
-    private static JsonObject type(Source s, Decl t) {
+    private static JsonObject type(Engine e, Source s, Decl t) {
         boolean junit3 = t.supers.stream().anyMatch(x -> Sym.simple(x).equals("TestCase")), all = marked(t); // TestNG allows @Test on the class
         JsonArray kids = new JsonArray();
         for (Decl c : t.children) {
             if (c.isType()) {
-                JsonObject o = type(s, c);
+                JsonObject o = type(e, s, c);
                 if (o != null) kids.add(o);
-            } else if (c.kind == Kind.FEATURE || c.kind == Kind.METHOD && (marked(c) || junit3 && c.name.startsWith("test") && c.params.isEmpty() || all && !c.isPrivate && !c.isStatic))
-                kids.add(J.obj("name", c.name, "class", t.owner, "kind", "method", "line", s.text.line(c.span.start()), "endLine", s.text.line(c.full.end()), "spock", c.kind == Kind.FEATURE));
+            } else if (test(c, junit3, all))
+                kids.add(J.obj("name", c.name, "class", t.owner, "kind", "method", "line", s.text.line(c.span.start()), "endLine", s.text.line(c.full.end()), "spock", c.kind == Kind.FEATURE, "abstract", t.isAbstract));
         }
-        if (kids.isEmpty()) return null;
+        if (kids.isEmpty() && !inherits(e, s, t)) return null;
         return J.obj("name", t.name, "class", t.owner, "kind", "class", "line", s.text.line(t.span.start()), "endLine", s.text.line(t.full.end()), "abstract", t.isAbstract, "children", kids);
+    }
+
+    private static boolean test(Decl c, boolean junit3, boolean all) {
+        return c.kind == Kind.FEATURE || c.kind == Kind.METHOD && (marked(c) || junit3 && c.name.startsWith("test") && c.params.isEmpty() || all && !c.isPrivate && !c.isStatic);
+    }
+
+    /** Whether all tests of a class come from a class above it. */
+    private static boolean inherits(Engine e, Source s, Decl t) {
+        if (t.kind != Kind.CLASS || t.supers.isEmpty() || s.scope == null || !s.scope.test) return false;
+        for (String x : e.unit(s).supertypes().getOrDefault(t.owner, Set.of())) {
+            Engine.Found f = x.startsWith("java.") ? null : e.find(s.scope, Sym.type(x));
+            if (f != null && f.decl().isType() && f.decl().children.stream().anyMatch(c -> test(c, false, marked(f.decl())))) return true;
+        }
+        return false;
+    }
+
+    /** The classes that run the tests of an abstract class: [{name, class, file, module}]. */
+    public static JsonArray runnable(Engine e, Source s, String type) {
+        return J.arr(e.subtypes(s.scope, type).stream().filter(f -> f.source() != null && f.source().scope != null && f.source().scope.test && f.decl().kind == Kind.CLASS && !f.decl().isAbstract)
+                .sorted(Comparator.comparing(f -> f.decl().owner)).toList(),
+            f -> J.obj("name", f.decl().name, "class", f.decl().owner, "file", f.path().toString(), "module", f.source().scope.module.ga()));
     }
 
     /** Main classes of one file or of the whole project. */

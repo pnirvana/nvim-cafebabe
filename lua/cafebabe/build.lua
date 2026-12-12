@@ -75,9 +75,17 @@ local function launch(main, debug_, args, cb)
       return ui.notify("Build failed", vim.log.levels.ERROR)
     end
     M.problems({ ok = true, problems = {} })
-    ui.terminal("run", r.cmd, { cwd = r.cwd, env = r.env, title = main.class })
+    local panel = config.debug.ui and require("cafebabe.debugger")
+    if debug_ and panel then
+      panel.prepare("main", main.class:gsub("^.*%.", ""))
+      local _, buf = ui.terminal("run", r.cmd, { cwd = r.cwd, env = r.env, title = main.class, window = panel.console_window })
+      panel.use_terminal(buf)
+    else
+      if panel then panel.close() end
+      ui.terminal("run", r.cmd, { cwd = r.cwd, env = r.env, title = main.class })
+    end
     if cb then cb(r.port)
-    elseif debug_ then require("cafebabe.dap").attach(r.port, main.class) end
+    elseif debug_ then require("cafebabe.dap").attach(r.port, main.class, true) end
   end)
 end
 

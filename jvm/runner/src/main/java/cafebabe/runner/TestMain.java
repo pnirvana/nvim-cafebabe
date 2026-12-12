@@ -105,15 +105,26 @@ public final class TestMain {
         }
 
         private void announce(TestIdentifier t) {
-            String cls = null, method = null;
+            String cls = null, method = null, home = null;
             TestSource s = t.getSource().orElse(null);
             if (s instanceof ClassSource) cls = ((ClassSource) s).getClassName();
             else if (s instanceof MethodSource) {
                 cls = ((MethodSource) s).getClassName();
                 method = ((MethodSource) s).getMethodName();
+                home = home(cls, method);
             }
             emit("event", "test", "id", t.getUniqueId(), "parent", t.getParentId().orElse(null), "name", t.getDisplayName(),
-                    "container", !t.isTest(), "class", cls, "method", method);
+                    "container", !t.isTest(), "class", cls, "method", method, "home", home);
+        }
+
+        /** The class that declares the method if that is not the one it runs in. */
+        private String home(String cls, String method) {
+            try {
+                List<Method> found = methods(Class.forName(cls, false, Thread.currentThread().getContextClassLoader()), method);
+                return found.isEmpty() || found.get(0).getDeclaringClass().getName().equals(cls) ? null : found.get(0).getDeclaringClass().getName();
+            } catch (ClassNotFoundException | LinkageError e) {
+                return null;
+            }
         }
 
         @Override public void dynamicTestRegistered(TestIdentifier t) { announce(t); }

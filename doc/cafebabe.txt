@@ -14,6 +14,11 @@ COMMANDS                                                         *:Cafebabe*
 :Cafebabe rerun | stop | hotswap
 :Cafebabe test [what]                     nearest, file, package, all, last, failed
 :Cafebabe debug-test [what]
+:Cafebabe debugger                        debugger window; see README.md
+:Cafebabe evaluate [expr]                 evaluate in the paused program
+:Cafebabe watch-value [expr]              show a value at every stop
+:Cafebabe breakpoint | breakpoints        edit this line's breakpoint, list all
+:Cafebabe pause | debug-keys              pause; single-letter keys on or off
 :Cafebabe tests | watch                   test window, rerun on save
 :Cafebabe goto-test | create-test
 :Cafebabe maven | mvn {goals}             Maven window, run goals; dependencies in

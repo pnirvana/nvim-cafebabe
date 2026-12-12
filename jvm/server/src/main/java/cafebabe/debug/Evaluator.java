@@ -460,7 +460,7 @@ final class Evaluator {
         throw new Failed("Not assignable");
     }
 
-    private Value coerce(String type, Value v) {
+    Value coerce(String type, Value v) {
         if (v instanceof PrimitiveValue && !BOXES.containsKey(type)) return box(v);
         if (BOXES.containsKey(type) && v instanceof ObjectReference) return unbox(v);
         return v;

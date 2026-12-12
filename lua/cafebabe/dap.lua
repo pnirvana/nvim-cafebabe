@@ -5,8 +5,10 @@ local M = {}
 
 function M.setup()
   local dap = require("dap")
+  require("cafebabe.debugger").setup()
   if dap.adapters.cafebabe then return dap end
   dap.adapters.cafebabe = function(cb, cfg)
+    require("cafebabe.debugger").claim()
     local function connect()
       server.request("cafebabe/debug", vim.empty_dict(), function(r) cb({ type = "server", host = "127.0.0.1", port = r.port }) end)
     end
@@ -29,9 +31,11 @@ function M.setup()
   return dap
 end
 
-function M.attach(port, name)
+--- prepared: the debugger window knows already what is coming
+function M.attach(port, name, prepared)
   local ok, dap = pcall(M.setup)
   if not ok then return vim.notify("Debugging needs nvim-dap", vim.log.levels.ERROR) end
+  if not prepared then require("cafebabe.debugger").prepare("attach", name or "Port " .. port) end
   dap.run({ type = "cafebabe", request = "attach", name = name or "cafebabe", hostName = "127.0.0.1", port = port })
 end
 

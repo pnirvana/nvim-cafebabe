@@ -30,6 +30,13 @@ M.commands = {
   test = { function(a) (TESTS[a[1] or "nearest"] or T.nearest)() end, "Run tests: nearest, file, package, all, last, failed", vim.tbl_keys(TESTS) },
   ["debug-test"] = { function(a) debug_(TESTS[a[1] or "nearest"] or T.nearest)() end, "Debug tests", vim.tbl_keys(TESTS) },
   tests = { function() T.toggle() end, "Toggle the test window" },
+  debugger = { function() require("cafebabe.debugger").toggle() end, "Toggle the debugger window" },
+  evaluate = { function(a) require("cafebabe.debugger").evaluate(table.concat(a or {}, " ")) end, "Evaluate an expression in the paused program" },
+  ["watch-value"] = { function(a) require("cafebabe.debugger").watch(table.concat(a or {}, " ")) end, "Show an expression's value at every stop" },
+  breakpoint = { function() require("cafebabe.breakpoints").edit() end, "Edit the breakpoint of this line: condition, hit count, log message" },
+  breakpoints = { function() require("cafebabe.debugger").show("breakpoints", true) end, "List the breakpoints" },
+  pause = { function() require("cafebabe.debugger").pause() end, "Pause the debugged program" },
+  ["debug-keys"] = { function() require("cafebabe.debugger").letters() end, "Single-letter debug keys on or off while paused" },
   watch = { function() T.toggle_watch() end, "Run the last test on every save" },
   ["goto-test"] = { function() T.alternate() end, "Switch between class and test" },
   ["create-test"] = { function() T.create() end, "Create a test for this class" },
@@ -85,6 +92,14 @@ local function keymaps(buf)
   map("<leader>je", M.commands.endpoints[1], "Spring Endpoints")
   map("<leader>jf", M.commands.class[1], "Find Class")
   map("<leader>jn", M.commands.beans[1], "Spring Beans")
+  if require("cafebabe.config").debug.ui then -- LazyVim's keys for nvim-dap-ui, which sits these sessions out
+    map("<leader>du", M.commands.debugger[1], "Debugger Window")
+    map("<leader>de", function() require("cafebabe.debugger").evaluate_here() end, "Evaluate", { "n", "x" })
+    map("<leader>db", function() require("cafebabe.breakpoints").toggle() end, "Toggle Breakpoint")
+    map("<leader>dB", M.commands.breakpoint[1], "Edit Breakpoint")
+    map("<leader>dL", M.commands.breakpoints[1], "List Breakpoints")
+    map("<leader>dP", M.commands.pause[1], "Pause")
+  end
   map("<leader>jy", M.commands["copy-reference"][1], "Copy Reference")
   map("<leader>jR", M.commands.reload[1], "Reload Maven Project")
   map("<leader>jx", has_kind("refactor"), "Refactor", { "n", "x" })

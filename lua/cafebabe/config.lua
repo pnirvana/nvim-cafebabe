@@ -45,6 +45,12 @@ M.defaults = {
     height = 15,
   },
   run = { height = 15 },
+  debug = {
+    ui = true, -- the debugger window; false leaves Java and Groovy sessions to nvim-dap-ui or another front end
+    keys = true, -- n, i, o, c, ... in the code while paused; F7, F8, Shift-F8 and F9 always work
+    inline_values = true, -- values of variables at the end of the line
+    height = 15,
+  },
   templates = true, -- fill new, empty .java and .groovy files
   statusline = true, -- show the server state in lualine; elsewhere use require("cafebabe").status()
   keymaps = true, -- buffer-local; see :h cafebabe-keymaps

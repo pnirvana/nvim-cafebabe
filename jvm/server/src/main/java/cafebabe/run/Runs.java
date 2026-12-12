@@ -50,7 +50,7 @@ public final class Runs {
 
     private Path java() { return builder.jdk.home().resolve("bin/java"); }
 
-    private static String jdwp(int port) { return "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:" + port; }
+    private static String jdwp(int port) { return "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,quiet=y,address=127.0.0.1:" + port; }
 
     private JsonObject compileOrFail(Module m, boolean test, int id) throws IOException {
         Builder.Result r = builder.build(m, test, false, t -> notify.accept("cafebabe/status", J.obj("text", t)));

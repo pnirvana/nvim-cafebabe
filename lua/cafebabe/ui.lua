@@ -9,6 +9,7 @@ function M.highlights()
   for name, link in pairs({
     CafebabePassed = "DiagnosticOk", CafebabeFailed = "DiagnosticError", CafebabeSkipped = "DiagnosticHint",
     CafebabeRunning = "DiagnosticInfo", CafebabeRun = "DiagnosticOk", CafebabeMuted = "Comment", CafebabeTitle = "Title",
+    CafebabeChanged = "DiagnosticWarn", CafebabeInline = "Comment",
   }) do
     vim.api.nvim_set_hl(0, name, { link = link, default = true })
   end
@@ -104,7 +105,8 @@ function M.follow(text)
   return false
 end
 
---- Runs a command in a reusable terminal below the code. opts: {cwd, env, title, on_exit, height}
+--- Runs a command in a reusable terminal below the code. opts: {cwd, env, title, on_exit, height, window}
+--- window() may name the window to use. Returns the job and its buffer.
 local terms = {} ---@type table<string, {buf: integer, job: integer}>
 function M.terminal(name, cmd, opts)
   local old = terms[name]
@@ -114,7 +116,11 @@ function M.terminal(name, cmd, opts)
     if vim.api.nvim_buf_is_valid(old.buf) then win = vim.fn.win_findbuf(old.buf)[1] end
   end
   local back = vim.api.nvim_get_current_win()
-  if win then
+  if opts.window then
+    local w = opts.window()
+    if win and win ~= w and vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end
+    vim.api.nvim_set_current_win(w)
+  elseif win then
     vim.api.nvim_set_current_win(win)
   else
     vim.cmd("botright " .. (opts.height or config.run.height) .. "split")
@@ -137,8 +143,8 @@ function M.terminal(name, cmd, opts)
   vim.keymap.set("n", "<cr>", function() M.follow(vim.api.nvim_get_current_line()) end, { buffer = buf, desc = "Go to source" })
   vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = buf, desc = "Close" })
   vim.cmd("normal! G")
-  vim.api.nvim_set_current_win(back)
-  return job
+  if vim.api.nvim_win_is_valid(back) then vim.api.nvim_set_current_win(back) end
+  return job, buf
 end
 
 function M.stop_terminal(name)
