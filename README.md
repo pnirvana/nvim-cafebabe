@@ -12,8 +12,7 @@ Needs Neovim 0.11, JDK 21 or newer for the server (projects can use any JDK from
 -- ~/.config/nvim/lua/plugins/cafebabe.lua
 return {
   {
-    dir = "~/Dev/nvim-cafebabe",
-    name = "nvim-cafebabe",
+    "pnirvana/nvim-cafebabe",
     ft = { "java", "groovy", "xml", "yaml", "jproperties" },
     cmd = "Cafebabe",
     opts = {},
@@ -23,7 +22,11 @@ return {
 }
 ```
 
-Run `:Lazy build nvim-cafebabe` once to compile the server, and `:checkhealth cafebabe` if something is off.
+lazy.nvim compiles the server with Maven on install, which downloads its dependencies the first time. Run
+`:Lazy build nvim-cafebabe` to repeat that step, and `:checkhealth cafebabe` if something is off.
+
+**Early version.** So far it has only been tested on macOS (Apple silicon) with Neovim 0.11.6, LazyVim and Maven 3.10.2.
+Other Maven versions, `mvnw`, Linux and Windows are untested.
 
 ## What it does
 
