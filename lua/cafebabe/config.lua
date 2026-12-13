@@ -13,6 +13,7 @@ M.defaults = {
     command = nil, ---@type string? default: the project's mvnw (also from a parent folder in the repository), else mvn
     profiles = {}, ---@type string[]
     auto_import = true, -- re-import when a pom.xml changes
+    generate_sources = true, -- run code generators (OpenAPI, Avro, JAXB, ...) and annotation processors if their code is missing
     download_sources = true, -- fetch library sources on first navigation
   },
   format = {

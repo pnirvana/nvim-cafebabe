@@ -47,6 +47,7 @@ M.commands = {
   endpoints = { function() require("cafebabe.spring").endpoints() end, "Pick a Spring HTTP endpoint" },
   beans = { function() require("cafebabe.spring").beans() end, "Pick a Spring bean" },
   reload = { function() require("cafebabe.server").request("cafebabe/reload", vim.empty_dict()) end, "Import the Maven project again" },
+  ["generate-sources"] = { function() require("cafebabe.server").request("cafebabe/generateSources", vim.empty_dict()) end, "Run the code generators of the pom" },
   class = { function(a) require("cafebabe.classes").find(a and a[1]) end, "Find a class, also in dependencies and the JDK" },
   ["download-sources"] = { function() require("cafebabe.library").download() end, "Download the sources of the library in this buffer" },
   ["organize-imports"] = { organize, "Organize imports" },
@@ -101,6 +102,7 @@ local function keymaps(buf)
     map("<leader>dP", M.commands.pause[1], "Pause")
   end
   map("<leader>jy", M.commands["copy-reference"][1], "Copy Reference")
+  map("<leader>jG", M.commands["generate-sources"][1], "Generate Sources")
   map("<leader>jR", M.commands.reload[1], "Reload Maven Project")
   map("<leader>jx", has_kind("refactor"), "Refactor", { "n", "x" })
   for key, what in pairs({ v = "variable", c = "constant", m = "method" }) do

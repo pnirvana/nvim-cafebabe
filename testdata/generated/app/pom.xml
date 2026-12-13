@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A folder from build-helper, code from an annotation processor, and a script that generates code for the tests. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>gen</groupId><artifactId>parent</artifactId><version>1.0</version></parent>
+  <artifactId>app</artifactId>
+  <dependencies>
+    <dependency><groupId>gen</groupId><artifactId>api</artifactId><version>1.0</version></dependency>
+    <dependency><groupId>org.mapstruct</groupId><artifactId>mapstruct</artifactId><version>1.6.3</version></dependency>
+    <dependency><groupId>org.spockframework</groupId><artifactId>spock-core</artifactId><version>2.3-groovy-4.0</version><scope>test</scope></dependency>
+  </dependencies>
+  <build><plugins>
+    <plugin>
+      <artifactId>maven-compiler-plugin</artifactId>
+      <configuration><annotationProcessorPaths>
+        <path><groupId>org.mapstruct</groupId><artifactId>mapstruct-processor</artifactId><version>1.6.3</version></path>
+      </annotationProcessorPaths></configuration>
+    </plugin>
+    <plugin>
+      <groupId>org.codehaus.mojo</groupId><artifactId>build-helper-maven-plugin</artifactId><version>3.6.0</version>
+      <executions><execution>
+        <id>extra</id><goals><goal>add-source</goal></goals>
+        <configuration><sources><source>src/extra/java</source></sources></configuration>
+      </execution></executions>
+    </plugin>
+    <plugin>
+      <artifactId>maven-antrun-plugin</artifactId><version>3.1.0</version>
+      <executions><execution>
+        <id>names</id><phase>generate-test-sources</phase><goals><goal>run</goal></goals>
+        <configuration><target>
+          <mkdir dir="${project.build.directory}/generated-test-sources/names/gen/app"/>
+          <echo file="${project.build.directory}/generated-test-sources/names/gen/app/Names.java">package gen.app;
+public class Names { public static final String FIRST = "Ada"; }
+</echo>
+        </target></configuration>
+      </execution></executions>
+    </plugin>
+    <plugin>
+      <groupId>org.codehaus.gmavenplus</groupId><artifactId>gmavenplus-plugin</artifactId><version>4.1.1</version>
+      <executions><execution><goals><goal>addTestSources</goal><goal>compileTests</goal></goals></execution></executions>
+    </plugin>
+  </plugins></build>
+</project>

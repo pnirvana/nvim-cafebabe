@@ -58,6 +58,38 @@ public class ModelDumper extends AbstractMavenLifecycleParticipant {
         Runtime.getRuntime().halt(code);
     }
 
+    /** With -Dcafebabe.roots Maven really runs, and the plugins have added their folders by now; also after failures. */
+    @Override
+    public void afterSessionEnd(MavenSession session) {
+        String out = System.getProperty("cafebabe.roots");
+        if (out == null) out = session.getUserProperties().getProperty("cafebabe.roots");
+        if (out == null || session.getProjects() == null) return;
+        List<Object> modules = new ArrayList<>();
+        for (MavenProject p : session.getProjects()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("pom", p.getFile().getPath());
+            List<Object> main = new ArrayList<>(), test = new ArrayList<>(), res = new ArrayList<>(), tres = new ArrayList<>();
+            for (Object s : p.getCompileSourceRoots()) main.add(s.toString());
+            for (Object s : p.getTestCompileSourceRoots()) test.add(s.toString());
+            for (Resource r : p.getBuild().getResources()) res.add(resource(r));
+            for (Resource r : p.getBuild().getTestResources()) tres.add(resource(r));
+            m.put("sources", main);
+            m.put("testSources", test);
+            m.put("resources", res);
+            m.put("testResources", tres);
+            modules.add(m);
+        }
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("modules", modules);
+        StringBuilder sb = new StringBuilder();
+        write(sb, root);
+        try {
+            Files.write(new File(out).toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            e.printStackTrace();
+        }
+    }
+
     private Map<String, Object> dump(MavenSession session) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("javaHome", System.getProperty("java.home"));

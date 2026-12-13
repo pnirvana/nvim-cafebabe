@@ -28,6 +28,9 @@ public final class Library {
     public volatile Path jdk = Path.of(System.getProperty("java.home"));
     public java.util.function.BiConsumer<Scope, Project.Dep> missingSources = (s, d) -> { };
 
+    /** Compiled classes of the project without source; treated like those of a library. */
+    Outputs outputs;
+
     public Library(Path cache) { this.cache = cache.resolve("library"); }
 
     public boolean contains(Path p) { return p.startsWith(cache); }
@@ -83,6 +86,7 @@ public final class Library {
             Map<String, List<String>> out = new HashMap<>();
             for (String c : jdk().keySet()) out.computeIfAbsent(Sym.simple(c), n -> new ArrayList<>(1)).add(c);
             for (Path j : k.jars()) for (String c : classes(j)) out.computeIfAbsent(Sym.simple(c), n -> new ArrayList<>(1)).add(c);
+            if (outputs != null) for (String c : outputs.names(k)) out.computeIfAbsent(Sym.simple(c), n -> new ArrayList<>(1)).add(c);
             return out;
         });
     }
@@ -111,6 +115,15 @@ public final class Library {
                 }
                 Path out = cache.resolve(id + DECOMPILED).resolve(rel + ".java");
                 if (Files.exists(out) || decompile(jar, rel, out)) return known(out, scope);
+                return null;
+            }
+            Outputs.Found own = scope == null || outputs == null ? null : outputs.find(scope, top);
+            if (own != null) {
+                Path src = Outputs.source(own.scope(), top);
+                if (src != null) return src;
+                Path dir = own.scope().output(), out = cache.resolve("classes-" + dir.toString().replaceAll("[^\\w.@-]+", "_") + DECOMPILED).resolve(rel + ".java");
+                if (Files.exists(out) && out.toFile().lastModified() < own.file().toFile().lastModified()) { Files.delete(out); decls.remove(out); }
+                if (Files.exists(out) || decompile(dir, rel, out)) return known(out, scope);
                 return null;
             }
             for (Path home : List.of(jdk, Path.of(System.getProperty("java.home")))) {
@@ -203,7 +216,17 @@ public final class Library {
         Path dir = Files.createTempDirectory("cafebabe-decompile");
         String[] result = {null};
         try {
-            try (ZipFile z = new ZipFile(jar.toFile())) {
+            if (Files.isDirectory(jar)) {
+                Path from = jar.resolve(rel + ".class"), to = dir.resolve(rel).getParent();
+                String base = from.getFileName().toString().replaceAll("\\.class$", "");
+                Files.createDirectories(to);
+                try (var s = Files.list(from.getParent())) {
+                    for (Path f : s.toList()) {
+                        String n = f.getFileName().toString();
+                        if (n.equals(base + ".class") || n.startsWith(base + "$") && n.endsWith(".class")) Files.copy(f, to.resolve(n));
+                    }
+                }
+            } else try (ZipFile z = new ZipFile(jar.toFile())) {
                 for (var e = z.entries(); e.hasMoreElements(); ) {
                     ZipEntry x = e.nextElement();
                     if (!x.getName().equals(rel + ".class") && !(x.getName().startsWith(rel + "$") && x.getName().endsWith(".class"))) continue;
@@ -231,7 +254,7 @@ public final class Library {
             try (var s = Files.walk(dir)) { s.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete()); }
         }
         if (result[0] == null) return false;
-        write(out, ("// Decompiled from " + jar.getFileName() + " - no sources attached\n" + result[0]).getBytes(StandardCharsets.UTF_8));
+        write(out, ("// Decompiled from " + (Files.isDirectory(jar) ? jar : jar.getFileName()) + " - no sources attached\n" + result[0]).getBytes(StandardCharsets.UTF_8));
         return true;
     }
 

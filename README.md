@@ -66,6 +66,11 @@ marked executable. Opening a project runs its Maven build setup, so only open pr
 - **Debug**: main classes and tests in one [window](#debugging) with frames, variables, watches and console; values at
   the end of the code lines; conditions, hit counts and log points; evaluation in Java and Groovy frames;
   stepping that skips Groovy and Spock internals; hot swap.
+- **Generated sources**: after importing, the pom's code generators (OpenAPI, Avro, JAXB, ANTLR, ...) and annotation
+  processors (MapStruct, ...) run if their code is missing, and Maven is asked which folders they use, wherever those
+  are. `<leader>jG` runs them again, for example after changing a schema. `maven = { generate_sources = false }` leaves
+  that to you. Classes a build has compiled without Cafebabe finding their source are used as they are and open
+  decompiled.
 - **Maven**: automatic import, lifecycle/plugins/dependencies/profiles window, where dependencies unfold down to the
   packages, classes and files in their jar, search over all dependencies including transitive ones, goals, completion and navigation in
   `pom.xml`, adding dependencies from Maven Central.
@@ -85,7 +90,7 @@ format and debug keys work as usual.
 | `<leader>ts` / `to` | test window / output | `<leader>jo` / `jg` / `ji` | organize imports / generate / implement |
 | `<leader>tS` / `tw` | stop / watch | `<leader>jm` / `jR` | Maven window / reload project |
 | `<leader>je` | Spring endpoints | `<leader>jn` | Spring beans |
-| `<leader>jD` | find dependency, also transitive | | |
+| `<leader>jD` | find dependency, also transitive | `<leader>jG` | generate sources |
 | `<leader>jf` | find class, also in dependencies | visual `<leader>jv` `jc` `jm` | extract variable, constant, method |
 
 In the Maven window `/` searches all dependencies, folded or not, and unfolds the tree to the one you pick; `n` and
@@ -190,6 +195,7 @@ nvim --clean --headless -l tests/e2e.lua <path to nvim-dap>   # end-to-end test 
 nvim --clean --headless -l tests/debug.lua <path to nvim-dap> # the debugger window
 nvim --clean --headless -l tests/spring.lua             # the same for Spring and Lombok
 nvim --clean --headless -l tests/inheritance.lua <path to nvim-dap>  # specifications that extend others
+nvim --clean --headless -l tests/generated.lua          # code from Maven plugins and annotation processors
 nvim --clean --headless -l tests/maven.lua mvnw 3.9.12   # one Maven version; options are listed in the file
 nvim --clean --headless -l tests/library.lua            # dependencies: sources, decompiled code, references
 nvim --clean --headless -l tests/indent.lua             # typing Spock code with indented labels

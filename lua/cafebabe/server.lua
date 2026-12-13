@@ -165,6 +165,7 @@ function M.enable()
       mvn = o.maven.command,
       profiles = o.maven.profiles,
       autoImport = o.maven.auto_import,
+      generateSources = o.maven.generate_sources,
       downloadSources = o.maven.download_sources,
       spring = o.diagnostics.spring and "on" or "off",
       inspect = o.diagnostics.inspections ~= false,

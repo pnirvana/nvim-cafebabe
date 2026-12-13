@@ -133,8 +133,6 @@ public final class Project {
             m.testClasses = Path.of(J.str(o, "testClasses"));
             for (String s : J.strs(o, "sources")) if (!s.contains("groovy-stubs")) m.mainRoots.add(Path.of(s).normalize());
             for (String s : J.strs(o, "testSources")) if (!s.contains("groovy-stubs")) m.testRoots.add(Path.of(s).normalize());
-            generated(m.target.resolve("generated-sources"), m.mainRoots);
-            generated(m.target.resolve("generated-test-sources"), m.testRoots);
             for (JsonObject d : J.objs(o, "dependencies")) {
                 String f = J.str(d, "file"), type = J.str(d, "type", "jar");
                 if (type.equals("pom")) continue;
@@ -143,7 +141,16 @@ public final class Project {
             }
             p.add(m);
         }
+        p.generated();
         return p;
+    }
+
+    /** Takes in folders that a build has created since. */
+    public void generated() {
+        if (maven) for (Module m : modules) {
+            generated(m.target.resolve("generated-sources"), m.mainRoots);
+            generated(m.target.resolve("generated-test-sources"), m.testRoots);
+        }
     }
 
     /** Used for loose files, and until (or if) the Maven import fails. */

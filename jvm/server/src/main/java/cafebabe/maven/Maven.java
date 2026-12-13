@@ -131,9 +131,38 @@ public final class Maven {
             if (!incomplete) Files.writeString(cacheFile(root), json.toString());
             return json;
         }
+        throw new ImportFailed(errors(log));
+    }
+
+    private static String errors(String log) {
         StringJoiner err = new StringJoiner("\n");
         log.lines().filter(l -> l.contains("[ERROR]") || l.contains("[FATAL]")).map(l -> l.replaceFirst("^\\[\\w+]\\s*", "")).filter(l -> !l.isBlank() && !l.contains("re-run Maven") && !l.contains("[Help 1]")).limit(12).forEach(err::add);
-        throw new ImportFailed(err.length() == 0 ? log.strip() : err.toString());
+        return err.length() == 0 ? log.strip() : err.toString();
+    }
+
+    /** Runs the project's generators and adds their folders to the model. Returns what went wrong, or null. */
+    public String generate(Path root, Path jdk, JsonObject project) throws IOException, InterruptedException {
+        String phase = Generators.phase(project), log = "";
+        Path out = Files.createTempFile("cafebabe-roots", ".json");
+        try {
+            boolean ok = false;
+            for (boolean offline : new boolean[] {true, false}) {
+                List<String> c = base(root);
+                c.addAll(List.of("-B", "-q", "-fae", "-DskipTests", "-Dstyle.color=never", "-Dmaven.ext.class.path=" + dist.resolve("maven-ext.jar"), "-Dcafebabe.roots=" + out, phase == null ? "process-sources" : phase));
+                if (offline) c.add("-o");
+                Output o = run(c, root, jdk, 900);
+                log = o.text;
+                ok = o.code == 0;
+                if (ok || !log.contains("offline")) break;
+            }
+            if (Files.size(out) > 0) {
+                Generators.merge(project, JsonParser.parseString(Files.readString(out)).getAsJsonObject());
+                if (Files.exists(cacheFile(root))) Files.writeString(cacheFile(root), project.toString());
+            }
+            return ok ? null : errors(log);
+        } finally {
+            Files.deleteIfExists(out);
+        }
     }
 
     public record Output(int code, String text) { }

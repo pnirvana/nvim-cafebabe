@@ -69,6 +69,7 @@ public final class Sources {
     /** Syncs with the disk; returns true if anything changed. */
     public synchronized boolean rescan() {
         if (project == null) return false;
+        project.generated();
         Set<Path> seen = new HashSet<>();
         boolean[] changed = {false};
         for (Project.Module m : project.modules) for (Scope sc : List.of(m.main, m.test)) for (Path r : sc.roots()) {

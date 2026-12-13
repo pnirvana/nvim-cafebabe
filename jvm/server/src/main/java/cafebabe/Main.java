@@ -206,7 +206,9 @@ public final class Main {
         return Jdks.pick(level);
     }
 
-    private void load(boolean force) {
+    private void load(boolean force) { load(force, false); }
+
+    private void load(boolean force, boolean generate) {
         if (!Files.exists(root.resolve("pom.xml"))) {
             if (!ready) on("project", () -> use(Project.plain(root)));
             return;
@@ -215,6 +217,18 @@ public final class Main {
         if (c != null) {
             importError = null;
             on("project", () -> use(Project.of(root, c)));
+            if (importing || !generate && !(J.bool(settings, "generateSources", true) && (Generators.missing(c) || Project.of(root, c).modules.stream().anyMatch(Generators::unprocessed)))) return;
+            importing = true;
+            Thread.ofPlatform().daemon().name("generate").start(() -> {
+                try {
+                    generate(c, generate);
+                } catch (IOException | RuntimeException e) {
+                    Log.warn("generate", e);
+                } catch (InterruptedException ignored) {
+                } finally {
+                    importing = false;
+                }
+            });
             return;
         }
         if (importing) return;
@@ -227,6 +241,7 @@ public final class Main {
                 JsonObject json = maven.importProject(root, j == null ? null : j.home());
                 importError = null;
                 on("project", () -> use(Project.of(root, json)));
+                if (generate || J.bool(settings, "generateSources", true)) generate(json, generate);
             } catch (Maven.ImportFailed e) {
                 importError = e.getMessage();
                 rpc.notify("window/showMessage", J.obj("type", 1, "message", "Maven import failed: " + e.getMessage().lines().findFirst().orElse("")));
@@ -242,6 +257,30 @@ public final class Main {
             }
         });
     }
+
+    /** Runs generators of the pom, then annotation processors whose code is missing. */
+    private void generate(JsonObject json, boolean asked) throws IOException, InterruptedException {
+        Project now = Project.of(root, json);
+        int level = now.modules.stream().mapToInt(Module::level).max().orElse(0);
+        Jdks.Jdk j = jdk(Math.max(level == 0 ? 21 : level, 17));
+        if (asked || Generators.phase(json) != null) try (Progress p = new Progress("Generating sources")) {
+            String failed = maven.generate(root, j == null ? null : j.home(), json);
+            if (failed != null) {
+                Log.info("generating sources failed: " + failed);
+                rpc.notify("window/showMessage", J.obj("type", 2, "message", "Some sources could not be generated: " + failed.lines().filter(l -> l.startsWith("Failed to execute")).findFirst().orElse(failed.lines().findFirst().orElse(""))));
+            }
+            on("project", () -> use(Project.of(root, json)));
+        }
+        ask(() -> null); // the project is in use now
+        List<Module> ms = engine.project.modules.stream().filter(Generators::unprocessed).toList();
+        if (ms.isEmpty()) return;
+        try (Progress p = new Progress("Running annotation processors")) {
+            for (Module m : ms) builder.build(m, false, false, p::report); // errors show up in the files themselves
+            on("project", this::rescanned);
+        }
+    }
+
+    private void rescanned() { if (engine.rescan()) touch(); }
 
     /** Language level from the root pom's text; only decides which JDK runs the first import. */
     private int guess() {
@@ -266,7 +305,7 @@ public final class Main {
     /** Picks up changes made outside the editor. */
     private void rescan() {
         if (engine == null || !ready) return;
-        if (engine.sources.rescan()) touch();
+        if (engine.rescan()) touch();
         if (engine.project.maven && J.bool(settings, "autoImport", true) && !importing && importError == null && maven.cached(root, false) == null) load(false);
     }
 
@@ -340,6 +379,7 @@ public final class Main {
             case "textDocument/didSave" -> { rescan(); yield null; }
             case "cafebabe/rescan" -> { rescan(); yield null; }
             case "cafebabe/reload" -> { if (p.has("profiles")) maven.profiles = J.strs(p, "profiles"); load(true); yield null; }
+            case "cafebabe/generateSources" -> { load(false, true); yield null; }
             case "cafebabe/describe" -> describe();
             case "cafebabe/mains" -> Tests.mains(engine, p.has("uri") ? engine.sources.get(Uris.path(J.str(p, "uri"))) : null);
             case "cafebabe/locate" -> locate(p);

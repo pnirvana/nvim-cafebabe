@@ -25,6 +25,7 @@ public final class Engine implements JavaCompletion.Types {
     public Project project;
     public final Sources sources = new Sources();
     public final Library library;
+    private final Outputs outputs;
     public final JavaAnalyzer java;
     public final GroovyAnalyzer groovy;
     private final JavaCompletion javaCompletion;
@@ -39,6 +40,7 @@ public final class Engine implements JavaCompletion.Types {
 
     public Engine(Path cache) {
         library = new Library(cache);
+        library.outputs = outputs = new Outputs(sources);
         groovy = new GroovyAnalyzer(sources);
         java = new JavaAnalyzer(sources, groovy::stub);
         groovy.java(java);
@@ -54,7 +56,18 @@ public final class Engine implements JavaCompletion.Types {
         java.jdk = jdk;
         library.jdk = jdk;
         sources.project(p);
+        outputs.refresh(p);
         for (Source s : sources.all()) if (s.scope == null) s.scope = origin(s.path); // open library files
+    }
+
+    /** Picks up changes on the disk, also in the output folders; true if anything changed. */
+    public boolean rescan() {
+        boolean changed = sources.rescan();
+        if (!outputs.refresh(project)) return changed;
+        java.reset();
+        groovy.reset();
+        library.reset();
+        return true;
     }
 
     /** Opened library files are analysed in the scope of the file they were reached from. */

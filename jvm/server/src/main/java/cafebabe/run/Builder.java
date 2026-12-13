@@ -91,7 +91,9 @@ public final class Builder {
     private void scope(Scope s, boolean full, Set<String> touched, Result r, Consumer<String> progress) throws IOException {
         resources(s);
         Map<Path, Source> all = new LinkedHashMap<>();
-        for (Source x : engine.sources.all()) if (x.scope == s && !engine.library.contains(x.path) && Files.exists(x.path)) all.put(x.path, x);
+        Path processed = processed(s); // written anew by the annotation processors whenever their classes are compiled
+        if (full && processed != null) clear(processed);
+        for (Source x : engine.sources.all()) if (x.scope == s && (processed == null || !x.path.startsWith(processed)) && !engine.library.contains(x.path) && Files.exists(x.path)) all.put(x.path, x);
         Path state = s.module.target.resolve(".cafebabe-" + (s.test ? "test" : "main"));
         Set<String> dirty = new HashSet<>();
         Map<String, String> before = new HashMap<>(); // path -> top-level types at the last build
@@ -149,6 +151,18 @@ public final class Builder {
         Files.writeString(state, sb);
     }
 
+    /** Folder for the code of annotation processors; null when they are switched off. */
+    private static Path processed(Scope s) {
+        return "none".equals(J.str(s.module.compiler(), "proc")) ? null : s.module.target.resolve(s.test ? "generated-test-sources/test-annotations" : "generated-sources/annotations");
+    }
+
+    private static void clear(Path dir) throws IOException {
+        if (!Files.isDirectory(dir)) return;
+        try (var files = Files.walk(dir)) {
+            for (Path f : files.filter(x -> x.toString().endsWith(".java")).toList()) Files.deleteIfExists(f);
+        }
+    }
+
     private static boolean mentions(Source x, Set<String> names) {
         for (String n : names) if (Text.find(x.text.s, n, 0) >= 0) return true;
         return false;
@@ -189,8 +203,8 @@ public final class Builder {
         boolean lombok = s.jars().stream().anyMatch(p -> p.getFileName().toString().startsWith("lombok"));
         if (proc != null && !(proc.equals("full") && jdk.version() < 21)) o.add("-proc:" + proc);
         else if (proc == null && jdk.version() >= 23 && lombok) o.add("-proc:full"); // off by default since 23
-        if (!"none".equals(proc)) {
-            Path gen = s.module.target.resolve(s.test ? "generated-test-sources/test-annotations" : "generated-sources/annotations");
+        Path gen = processed(s);
+        if (gen != null) {
             Files.createDirectories(gen);
             o.addAll(List.of("-s", gen.toString()));
         }

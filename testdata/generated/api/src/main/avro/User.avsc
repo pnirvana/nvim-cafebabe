@@ -1,0 +1,1 @@
+{"type": "record", "name": "User", "namespace": "gen.api", "fields": [{"name": "name", "type": "string"}, {"name": "age", "type": "int"}]}
