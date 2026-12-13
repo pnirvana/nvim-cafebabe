@@ -43,6 +43,13 @@ final class SourceManager extends ForwardingJavaFileManager<StandardJavaFileMana
     /** The file being analysed; served from its root unit, not from the source path. */
     Source target;
     Unit targetUnit;
+    /** The JDK module the analysed file belongs to: javac only accepts its packages as part of that module. */
+    String module;
+
+    private record Patch(String module) implements Location {
+        @Override public String getName() { return "PATCH[" + module + "]"; }
+        @Override public boolean isOutputLocation() { return false; }
+    }
 
     SourceManager(StandardJavaFileManager std, Project.Scope scope, Sources sources, Function<Source, String> view) {
         super(std);
@@ -51,7 +58,18 @@ final class SourceManager extends ForwardingJavaFileManager<StandardJavaFileMana
         this.view = view;
     }
 
-    @Override public boolean hasLocation(Location l) { return l == StandardLocation.SOURCE_PATH || super.hasLocation(l); }
+    @Override public boolean hasLocation(Location l) { return l == StandardLocation.SOURCE_PATH || module != null && l == StandardLocation.PATCH_MODULE_PATH || super.hasLocation(l); }
+
+    @Override public Location getLocationForModule(Location l, JavaFileObject f) throws IOException {
+        if (module != null && l == StandardLocation.PATCH_MODULE_PATH) return f == targetUnit ? new Patch(module) : null;
+        return super.getLocationForModule(l, f);
+    }
+
+    @Override public Location getLocationForModule(Location l, String name) throws IOException {
+        return module != null && l == StandardLocation.PATCH_MODULE_PATH ? null : super.getLocationForModule(l, name);
+    }
+
+    @Override public String inferModuleName(Location l) throws IOException { return l instanceof Patch p ? p.module : super.inferModuleName(l); }
 
     @Override public Iterable<JavaFileObject> list(Location l, String pkg, Set<JavaFileObject.Kind> kinds, boolean recurse) throws IOException {
         if (l != StandardLocation.SOURCE_PATH) {

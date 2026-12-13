@@ -46,6 +46,7 @@ M.defaults = {
     height = 15,
   },
   run = { height = 15 },
+  hierarchy = { width = 60 }, -- the call and type hierarchy window
   debug = {
     ui = true, -- the debugger window; false leaves Java and Groovy sessions to nvim-dap-ui or another front end
     keys = true, -- n, i, o, c, ... in the code while paused; F7, F8, Shift-F8 and F9 always work

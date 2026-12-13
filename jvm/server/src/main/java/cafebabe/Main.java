@@ -405,7 +405,8 @@ public final class Main {
             }
             case "completionItem/resolve" -> engine.resolveItem(p);
             case "callHierarchy/incomingCalls" -> engine.incomingCalls(J.sub(p, "item"));
-            case "callHierarchy/outgoingCalls" -> engine.outgoingCalls(J.sub(p, "item"));
+            case "callHierarchy/outgoingCalls" -> engine.outgoingCalls(J.sub(p, "item"), J.bool(p, "implementations", false));
+            case "cafebabe/hierarchyItem" -> engine.hierarchyItem(J.sub(p, "item"));
             case "typeHierarchy/supertypes" -> engine.supertypes(J.sub(p, "item"));
             case "typeHierarchy/subtypes" -> engine.subtypes(J.sub(p, "item"));
             default -> document(method, p);

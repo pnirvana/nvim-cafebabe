@@ -91,7 +91,7 @@ public final class JavaAnalyzer {
     private JavacTaskImpl task(Scope scope, SourceManager fm, DiagnosticListener<JavaFileObject> sink, List<? extends JavaFileObject> roots, boolean lint, boolean process) {
         List<String> o = new ArrayList<>(List.of("-implicit:none", "-Xprefer:source", "-XDshould-stop.ifError=FLOW", "-XDcompilePolicy=attr", "-XDide", "-g", "-parameters", "-Xmaxerrs", "1000", "-Xmaxwarns", "1000"));
         int running = Runtime.version().feature(), level = scope.module.level();
-        if (level >= 8 && level <= running) o.addAll(List.of("-source", "" + level, "-target", "" + level));
+        if (fm.module == null && level >= 8 && level <= running) o.addAll(List.of("-source", "" + level, "-target", "" + level));
         if ("true".equals(J.str(scope.module.compiler(), "enablePreview")) && level == running) o.add("--enable-preview");
         o.add(lint ? "-Xlint:-options,deprecation,removal,unchecked,cast,fallthrough,divzero,empty,finally,overrides,static,try" : "-Xlint:none");
         List<String> args = J.strs(scope.module.compiler(), "args");
@@ -171,6 +171,9 @@ public final class JavaAnalyzer {
         }
     }
 
+    /** Where Library keeps the sources of the JDK. */
+    private static final java.util.regex.Pattern JDK_FILE = java.util.regex.Pattern.compile("/library/jdk-[^/]+/(\\w+\\.[\\w.]+)/");
+
     private JavaUnit run(Source s, String text, boolean lint, boolean process) {
         Scope scope = s.scope;
         JavaUnit u = new JavaUnit();
@@ -180,6 +183,8 @@ public final class JavaAnalyzer {
         List<String> names = s.topLevel();
         fm.target = s;
         fm.targetUnit = new SourceManager.Unit(s, names.isEmpty() ? s.base() : names.get(0), text);
+        var jdkFile = JDK_FILE.matcher(s.path.toString().replace('\\', '/'));
+        if (jdkFile.find()) fm.module = jdkFile.group(1);
         u.task = task(scope, fm, d -> { if (d.getSource() != null && SourceManager.sourceOf(d.getSource()) == s) u.diagnostics.add(d); }, List.of(fm.targetUnit), lint, process);
         u.cu = u.task.parse().iterator().next();
         u.trees = Trees.instance(u.task);

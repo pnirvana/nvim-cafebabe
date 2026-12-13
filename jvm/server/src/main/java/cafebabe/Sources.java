@@ -139,6 +139,17 @@ public final class Sources {
 
     public synchronized Source get(Path p) { return p == null ? null : files.get(p); }
 
+    /** A file that can be analysed without taking part in the project. */
+    public synchronized Source detached(Path p, String text, Scope scope) {
+        Source s = new Source(p);
+        s.text = new Text(text);
+        s.outline = Lexer.outline(text, s.groovy);
+        s.stamp = ++detached;
+        s.scope = scope;
+        return s;
+    }
+    private long detached = Long.MIN_VALUE;
+
     public synchronized List<Source> all() { return new ArrayList<>(files.values()); }
 
     public synchronized Source open(Path p, String text, int version) {

@@ -48,6 +48,8 @@ M.commands = {
   beans = { function() require("cafebabe.spring").beans() end, "Pick a Spring bean" },
   reload = { function() require("cafebabe.server").request("cafebabe/reload", vim.empty_dict()) end, "Import the Maven project again" },
   ["generate-sources"] = { function() require("cafebabe.server").request("cafebabe/generateSources", vim.empty_dict()) end, "Run the code generators of the pom" },
+  ["call-hierarchy"] = { function() require("cafebabe.hierarchy").calls() end, "Show who calls this method and what it calls, as a tree" },
+  ["type-hierarchy"] = { function() require("cafebabe.hierarchy").types() end, "Show the subtypes and supertypes of this class, as a tree" },
   class = { function(a) require("cafebabe.classes").find(a and a[1]) end, "Find a class, also in dependencies and the JDK" },
   ["download-sources"] = { function() require("cafebabe.library").download() end, "Download the sources of the library in this buffer" },
   ["organize-imports"] = { organize, "Organize imports" },
@@ -92,6 +94,8 @@ local function keymaps(buf)
   map("<leader>jD", function() V.find() end, "Find Dependency")
   map("<leader>je", M.commands.endpoints[1], "Spring Endpoints")
   map("<leader>jf", M.commands.class[1], "Find Class")
+  map("<leader>jc", M.commands["call-hierarchy"][1], "Call Hierarchy")
+  map("<leader>jC", M.commands["type-hierarchy"][1], "Class Hierarchy")
   map("<leader>jn", M.commands.beans[1], "Spring Beans")
   if require("cafebabe.config").debug.ui then -- LazyVim's keys for nvim-dap-ui, which sits these sessions out
     map("<leader>du", M.commands.debugger[1], "Debugger Window")

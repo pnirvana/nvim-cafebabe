@@ -30,6 +30,9 @@ COMMANDS                                                         *:Cafebabe*
 :Cafebabe download-sources                sources for a decompiled library file
 :Cafebabe endpoints | beans               pick a Spring endpoint or bean
 :Cafebabe status                          what the server is doing
+:Cafebabe call-hierarchy                  callers of a method and what it calls
+:Cafebabe type-hierarchy                  subtypes and supertypes of a class
+:Cafebabe generate-sources                run the code generators of the pom again
 :Cafebabe reload | restart | log
 :Cafebabe organize-imports | copy-reference
 

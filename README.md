@@ -90,6 +90,7 @@ format and debug keys work as usual.
 | `<leader>ts` / `to` | test window / output | `<leader>jo` / `jg` / `ji` | organize imports / generate / implement |
 | `<leader>tS` / `tw` | stop / watch | `<leader>jm` / `jR` | Maven window / reload project |
 | `<leader>je` | Spring endpoints | `<leader>jn` | Spring beans |
+| `<leader>jc` / `jC` | call hierarchy / class hierarchy | `gai` / `gao` | callers / calls in a picker (LazyVim) |
 | `<leader>jD` | find dependency, also transitive | `<leader>jG` | generate sources |
 | `<leader>jf` | find class, also in dependencies | visual `<leader>jv` `jc` `jm` | extract variable, constant, method |
 
@@ -97,7 +98,11 @@ In the Maven window `/` searches all dependencies, folded or not, and unfolds th
 `N` then go to the other places that need it. Grey entries are the ones Maven takes from another place in the tree,
 with `→` and the version used if it differs. `?` searches just the visible lines.
 
-`g?` lists the keys of the test, Maven and debugger windows.
+The hierarchy window is a tree that loads as you unfold it (`l`, `h`, `<Tab>`). `s` switches between callers and calls,
+or subtypes and supertypes; `<CR>` goes to the code, `p` shows it and stays, `b` starts over from an entry and `<BS>`
+goes back, `t` leaves out tests.
+
+`g?` lists the keys of the test, Maven, hierarchy and debugger windows.
 
 ## Debugging
 
@@ -196,6 +201,7 @@ nvim --clean --headless -l tests/debug.lua <path to nvim-dap> # the debugger win
 nvim --clean --headless -l tests/spring.lua             # the same for Spring and Lombok
 nvim --clean --headless -l tests/inheritance.lua <path to nvim-dap>  # specifications that extend others
 nvim --clean --headless -l tests/generated.lua          # code from Maven plugins and annotation processors
+nvim --clean --headless -l tests/hierarchy.lua          # the call and type hierarchy window
 nvim --clean --headless -l tests/maven.lua mvnw 3.9.12   # one Maven version; options are listed in the file
 nvim --clean --headless -l tests/library.lua            # dependencies: sources, decompiled code, references
 nvim --clean --headless -l tests/indent.lua             # typing Spock code with indented labels

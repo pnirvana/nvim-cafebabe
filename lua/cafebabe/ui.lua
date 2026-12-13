@@ -79,7 +79,8 @@ function M.open(path, line, col)
     if w then vim.api.nvim_set_current_win(w) else vim.cmd("aboveleft split") end
   end
   vim.cmd("normal! m'")
-  vim.cmd.edit(vim.fn.fnameescape(path))
+  -- :edit would read the file again, and refuses to with unsaved changes.
+  if vim.fs.normalize(vim.api.nvim_buf_get_name(0)) ~= vim.fs.normalize(path) then vim.cmd.edit(vim.fn.fnameescape(path)) end
   if line then
     pcall(vim.api.nvim_win_set_cursor, 0, { line, col or 0 })
     vim.cmd("normal! zz")

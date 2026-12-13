@@ -55,6 +55,7 @@ public final class Engine implements JavaCompletion.Types {
         library.reset();
         java.jdk = jdk;
         library.jdk = jdk;
+        reached.clear();
         sources.project(p);
         outputs.refresh(p);
         for (Source s : sources.all()) if (s.scope == null) s.scope = origin(s.path); // open library files
@@ -318,10 +319,7 @@ public final class Engine implements JavaCompletion.Types {
         if (r.sym().kind() == Kind.TYPE) {
             for (Found f : subtypes(s.scope, r.sym().owner())) out.add(f.loc());
         } else if (r.sym().kind() == Kind.METHOD) {
-            for (Found f : subtypes(s.scope, r.sym().owner())) {
-                Decl m = Decl.find(List.of(f.decl), Sym.method(f.decl.owner, r.sym().name(), r.sym().params()));
-                if (m != null && !m.isType() && !m.isAbstract && m.params.size() == r.sym().params().size()) out.add(new Loc(f.path, f.text, m.span));
-            }
+            for (Found f : implementations(s.scope, r.sym())) out.add(f.loc());
             Found self = find(s.scope, r.sym());
             if (self != null && !self.decl.isAbstract && !self.decl.isType()) out.add(0, self.loc());
         }
@@ -563,59 +561,146 @@ public final class Engine implements JavaCompletion.Types {
     // ---- hierarchies
 
     private JsonObject item(Found f) {
-        return J.obj("name", f.decl.name, "kind", symbolKind(f.decl), "detail", f.decl.isType() ? f.decl.owner : f.decl.owner + f.decl.detail, "uri", Uris.of(f.path), "range", f.text.range(f.decl.full), "selectionRange", f.text.range(f.decl.span), "data", Items.sym(f.decl.sym()));
+        Decl d = f.decl;
+        String pkg = d.owner.substring(0, Math.max(0, d.owner.lastIndexOf('.'))), type = d.owner.substring(pkg.isEmpty() ? 0 : pkg.length() + 1).replace('$', '.');
+        String name = d.kind == Decl.Kind.METHOD || d.kind == Decl.Kind.CTOR ? d.name + "(" + String.join(", ", d.params.stream().map(Engine::simpleType).toList()) + ")" : d.name;
+        JsonObject data = Items.sym(d.sym());
+        data.addProperty("in", d.isType() ? "" : type);
+        data.addProperty("pkg", pkg);
+        data.addProperty("test", f.source != null && f.source.scope != null && f.source.scope.test);
+        data.addProperty("library", library.contains(f.path));
+        return J.obj("name", name, "kind", symbolKind(d), "detail", d.isType() ? pkg : d.owner.replace('$', '.'), "uri", Uris.of(f.path), "range", f.text.range(d.full), "selectionRange", f.text.range(d.span), "data", data);
     }
 
+    /** "java.util.Map.Entry<K, V>[]" as "Entry[]". */
+    private static String simpleType(String t) {
+        int g = t.indexOf('<');
+        if (g > 0) t = t.substring(0, g) + t.substring(t.lastIndexOf('>') + 1);
+        return Sym.simple(t.trim());
+    }
+
+    /** Library files reached from a hierarchy, kept so that going on from them is quick. */
+    private final Map<Path, Source> reached = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Path, Source> e) { return size() > 12; }
+    };
+
+    private Source sourceOf(JsonObject item) {
+        Path p = Uris.path(J.str(item, "uri"));
+        Source s = sources.get(p);
+        if (s != null) { if (s.scope == null) s.scope = origin(p); return s; }
+        if (!library.contains(p)) return null;
+        return reached.computeIfAbsent(p, k -> {
+            try { return sources.detached(k, Files.readString(k), origin(k)); } catch (IOException e) { return null; }
+        });
+    }
+
+    /** The declaration at the cursor, or else the one around it. */
     public JsonArray prepareHierarchy(Source s, int offset, boolean types) {
         Ref r = at(s, offset);
-        if (r == null) return new JsonArray();
-        Sym y = types && r.sym().kind() != Kind.TYPE ? Sym.type(Objects.requireNonNullElse(typeOf(unit(s), r), r.sym().owner())) : r.sym();
-        Found f = find(s.scope, y);
+        Found f = null;
+        if (r != null && r.sym().kind() != Kind.PACKAGE) {
+            String type = types ? typeOf(unit(s), r) : null;
+            if (types && type == null && r.sym().kind() != Kind.LOCAL) type = r.sym().owner();
+            f = !types ? find(s.scope, r.sym()) : type == null ? null : find(s.scope, Sym.type(type));
+        }
+        if (f == null) {
+            Decl d = enclosing(decls(s), offset);
+            if (types && d != null && !d.isType()) d = Decl.type(decls(s), d.owner);
+            if (d != null) f = new Found(s.path, s.text, d, s);
+        }
         return f == null ? new JsonArray() : J.arr(List.of(item(f)));
     }
 
-    public JsonArray supertypes(JsonObject item) {
-        Source s = sources.get(Uris.path(J.str(item, "uri")));
+    /** The item as it is now, after edits; null if its declaration is gone. */
+    public JsonObject hierarchyItem(JsonObject item) {
+        Source s = sourceOf(item);
         Sym y = Items.sym(J.sub(item, "data"));
-        Scope sc = s != null ? s.scope : library.origins.get(Uris.path(J.str(item, "uri")));
+        Found f = find(s == null ? null : s.scope, y);
+        // Anything else is a stand-in for a declaration that does not exist any more.
+        return f == null || f.decl.isType() != (y.kind() == Kind.TYPE) ? null : item(f);
+    }
+
+    private static boolean extendsDirectly(Decl d, String type) {
+        return d.supers.stream().anyMatch(x -> Sym.simple(x.replaceAll("<.*", "")).equals(Sym.simple(type)));
+    }
+
+    public JsonArray supertypes(JsonObject item) {
+        Source s = sourceOf(item);
         JsonArray out = new JsonArray();
-        Found self = find(sc, y);
+        if (s == null) return out;
+        String type = Items.sym(J.sub(item, "data")).owner();
+        Decl self = Decl.type(decls(s), type);
         if (self == null) return out;
-        if (s != null) {
-            for (String t : unit(s).supertypes().getOrDefault(y.owner(), Set.of())) if (self.decl.supers.stream().anyMatch(x -> Sym.simple(x.replaceAll("<.*", "")).equals(Sym.simple(t)))) { Found f = find(sc, Sym.type(t)); if (f != null) out.add(item(f)); }
+        for (String t : unit(s).supertypes().getOrDefault(type, Set.of())) if (extendsDirectly(self, t)) {
+            Found f = find(s.scope, Sym.type(t));
+            if (f != null) out.add(item(f));
         }
         return out;
     }
 
     public JsonArray subtypes(JsonObject item) {
-        Sym y = Items.sym(J.sub(item, "data"));
-        return J.arr(subtypes(null, y.owner()).stream().filter(f -> f.decl.supers.stream().anyMatch(x -> Sym.simple(x.replaceAll("<.*", "")).equals(Sym.simple(y.owner())))).toList(), this::item);
+        String type = Items.sym(J.sub(item, "data")).owner();
+        return J.arr(subtypes(null, type).stream().filter(f -> extendsDirectly(f.decl, type)).toList(), this::item);
     }
 
+    /** Callers of a method or constructor; for a field or a class, who uses or creates it. */
     public JsonArray incomingCalls(JsonObject item) {
-        Source s = sources.get(Uris.path(J.str(item, "uri")));
-        if (s == null) return new JsonArray();
+        Source s = sourceOf(item);
+        JsonArray out = new JsonArray();
+        if (s == null) return out;
+        boolean type = Items.sym(J.sub(item, "data")).kind() == Kind.TYPE;
         Map<Decl, List<JsonObject>> by = new LinkedHashMap<>();
         Map<Decl, Found> founds = new HashMap<>();
         for (Hit h : references(s, s.text.offset(J.sub(J.sub(item, "selectionRange"), "start")), false)) {
+            if (type && unit(h.source).at(h.ref.span().start()).stream().noneMatch(r -> r.sym().kind() == Kind.CTOR)) continue;
+            if (h.source.scope == null || library.contains(h.source.path)) continue;
             Decl d = enclosing(decls(h.source), h.ref.span().start());
             if (d == null) continue;
             founds.put(d, new Found(h.source.path, h.source.text, d, h.source));
-            by.computeIfAbsent(d, k -> new ArrayList<>()).add(h.source.text.range(h.ref.span()));
+            JsonObject at = h.source.text.range(h.ref.span());
+            List<JsonObject> l = by.computeIfAbsent(d, k -> new ArrayList<>());
+            if (!l.contains(at)) l.add(at);
         }
-        JsonArray out = new JsonArray();
         by.forEach((d, l) -> out.add(J.obj("from", item(founds.get(d)), "fromRanges", l)));
         return out;
     }
 
-    public JsonArray outgoingCalls(JsonObject item) {
-        Source s = sources.get(Uris.path(J.str(item, "uri")));
+    /** What a method calls; with implementations also the methods that may run in place of an abstract one. */
+    public JsonArray outgoingCalls(JsonObject item, boolean implementations) {
+        Source s = sourceOf(item);
         JsonArray out = new JsonArray();
         if (s == null) return out;
+        Sym y = Items.sym(J.sub(item, "data"));
         int a = s.text.offset(J.sub(J.sub(item, "range"), "start")), b = s.text.offset(J.sub(J.sub(item, "range"), "end"));
-        Map<Sym, List<JsonObject>> by = new LinkedHashMap<>();
-        for (Ref r : unit(s).refs()) if (!r.decl() && r.span().start() >= a && r.span().end() <= b && (r.sym().kind() == Kind.METHOD || r.sym().kind() == Kind.CTOR)) by.computeIfAbsent(r.sym(), k -> new ArrayList<>()).add(s.text.range(r.span()));
-        by.forEach((y, l) -> { Found f = find(s.scope, y); if (f != null) out.add(J.obj("to", item(f), "fromRanges", l)); });
+        Map<Decl, List<JsonObject>> by = new LinkedHashMap<>();
+        Map<Decl, Found> founds = new HashMap<>();
+        for (Ref r : unit(s).refs()) {
+            if (r.decl() || r.span().start() < a || r.span().end() > b || r.sym().kind() != Kind.METHOD && r.sym().kind() != Kind.CTOR) continue;
+            // Creating an object without a constructor of its own runs the initialisers, not all methods.
+            if (y.kind() == Kind.TYPE) { Decl in = enclosing(decls(s), r.span().start()); if (in == null || in.isMethod() || !in.owner.equals(y.owner())) continue; }
+            checkCancelled.run();
+            Found f = find(s.scope, r.sym());
+            if (f == null) continue;
+            founds.put(f.decl, f);
+            JsonObject at = s.text.range(r.span());
+            List<JsonObject> l = by.computeIfAbsent(f.decl, k -> new ArrayList<>());
+            if (!l.contains(at)) l.add(at);
+        }
+        by.forEach((d, l) -> out.add(J.obj("to", item(founds.get(d)), "fromRanges", l)));
+        if (implementations && y.kind() == Kind.METHOD) {
+            Decl self = Decl.find(decls(s), y);
+            if (self != null && self.isAbstract) for (Found f : implementations(null, y)) out.add(J.obj("to", item(f), "fromRanges", List.of(), "implementation", true));
+        }
+        return out;
+    }
+
+    /** The methods of project classes that implement or override one. */
+    private List<Found> implementations(Scope scope, Sym y) {
+        List<Found> out = new ArrayList<>();
+        for (Found f : subtypes(scope, y.owner())) {
+            Decl m = Decl.find(List.of(f.decl), Sym.method(f.decl.owner, y.name(), y.params()));
+            if (m != null && !m.isType() && !m.isAbstract && m.params.size() == y.params().size()) out.add(new Found(f.path, f.text, m, f.source));
+        }
         return out;
     }
 
