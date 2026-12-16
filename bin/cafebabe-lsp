@@ -1,0 +1,22 @@
+#!/bin/sh
+# Starts the cafebabe language server on stdin/stdout.
+# Java: $CAFEBABE_JAVA_HOME, else $JAVA_HOME, else java on the PATH; it must be 21 or newer.
+# Extra JVM options: $CAFEBABE_JVM_OPTS (default -Xmx2g). Log: --log <file> (default: standard error).
+dir=$(cd "$(dirname "$0")/.." && pwd -P)
+jar="$dir/dist/server.jar"
+if [ ! -f "$jar" ]; then
+  echo "cafebabe: $jar is missing; build it with: cd $dir/jvm && ./mvnw -q -Dmaven.test.skip=true package" >&2
+  exit 1
+fi
+java=java
+for home in "$CAFEBABE_JAVA_HOME" "$JAVA_HOME"; do
+  if [ -n "$home" ] && [ -x "$home/bin/java" ]; then java="$home/bin/java"; break; fi
+done
+version=$("$java" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.specification.version = //p')
+case "$version" in
+  1.*|""|[0-9]|1[0-9]|20) echo "cafebabe: needs Java 21 or newer to run, found ${version:-none} at $java" >&2; exit 1 ;;
+esac
+log=
+if [ "$1" = "--log" ]; then log="-Dcafebabe.log=$2"; shift 2; fi
+# shellcheck disable=SC2086
+exec "$java" ${CAFEBABE_JVM_OPTS:--Xmx2g} -Xss8m -XX:+UseSerialGC -XX:+UseStringDeduplication $log -jar "$jar" "$@"

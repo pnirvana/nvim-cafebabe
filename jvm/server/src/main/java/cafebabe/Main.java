@@ -28,6 +28,9 @@ public final class Main {
 
     private final Rpc rpc;
     private final LinkedBlockingQueue<Task> queue = new LinkedBlockingQueue<>();
+    /** Tasks that arrived before the project was imported. */
+    private final ArrayDeque<Task> held = new ArrayDeque<>();
+    private static final Set<String> EARLY = Set.of("initialize", "initialized", "shutdown", "project", "$/setTrace", "cafebabe/describe");
     private final Set<JsonElement> cancelled = ConcurrentHashMap.newKeySet();
     private volatile JsonElement current;
 
@@ -52,6 +55,11 @@ public final class Main {
 
     public static void main(String[] a) throws Exception {
         PrintStream out = System.out;
+        // Started with java -jar: the distribution is where the jar is.
+        if (System.getProperty("cafebabe.dist") == null) {
+            Path jar = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            System.setProperty("cafebabe.dist", jar.getParent().toString());
+        }
         String log = System.getProperty("cafebabe.log");
         if (log != null) System.setErr(Log.out = new PrintStream(new FileOutputStream(log), true, "UTF-8"));
         System.setOut(System.err); // stdout carries the protocol
@@ -79,8 +87,10 @@ public final class Main {
     private void analyse() {
         while (true) {
             try {
-                Task t = dirty.isEmpty() || !ready ? queue.take() : queue.poll(200, TimeUnit.MILLISECONDS);
+                Task t = ready && !held.isEmpty() ? held.poll() : dirty.isEmpty() || !ready ? queue.take() : queue.poll(200, TimeUnit.MILLISECONDS);
                 if (t == null) { diagnose(); continue; }
+                // Until the project is known, answers would be empty: keep everything else back, in order.
+                if (!ready && !EARLY.contains(t.name)) { held.add(t); continue; }
                 if (t.id != null && cancelled.remove(t.id)) { rpc.fail(t.id, -32800, "cancelled"); continue; }
                 current = t.id;
                 long at = System.nanoTime();

@@ -75,6 +75,12 @@ marked executable. Opening a project runs its Maven build setup, so only open pr
   packages, classes and files in their jar, search over all dependencies including transitive ones, goals, completion and navigation in
   `pom.xml`, adding dependencies from Maven Central.
 
+## Other editors
+
+The language server works on its own, over stdin and stdout: `bin/cafebabe-lsp` starts it for any LSP client.
+[`doc/server.md`](doc/server.md) describes the settings and the requests beyond LSP for tests, runs, Maven and
+debugging.
+
 ## Keys
 
 Buffer-local in Java and Groovy files; everything is also under `:Cafebabe <Tab>`. LazyVim's LSP, code action,
@@ -202,6 +208,7 @@ nvim --clean --headless -l tests/spring.lua             # the same for Spring an
 nvim --clean --headless -l tests/inheritance.lua <path to nvim-dap>  # specifications that extend others
 nvim --clean --headless -l tests/generated.lua          # code from Maven plugins and annotation processors
 nvim --clean --headless -l tests/hierarchy.lua          # the call and type hierarchy window
+nvim --clean --headless -l tests/standalone.lua         # the server alone, through bin/cafebabe-lsp
 nvim --clean --headless -l tests/maven.lua mvnw 3.9.12   # one Maven version; options are listed in the file
 nvim --clean --headless -l tests/library.lua            # dependencies: sources, decompiled code, references
 nvim --clean --headless -l tests/indent.lua             # typing Spock code with indented labels
