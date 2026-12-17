@@ -1,0 +1,238 @@
+// Loaded by cafebabe with --init-script. Each project writes its own part of the model in its own task, so its
+// configurations are resolved in its own context, as Gradle wants. Nothing here changes the build.
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ModuleComponentSelector
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import org.gradle.api.tasks.compile.AbstractCompile
+import org.gradle.api.tasks.bundling.AbstractArchiveTask
+import org.gradle.api.tasks.testing.Test
+import org.gradle.language.jvm.tasks.ProcessResources
+
+def props = gradle.startParameter.projectProperties
+def out = props['cafebabe.out']
+
+if (out != null && props['cafebabe.fetch'] == null) {
+    gradle.allprojects { p ->
+        p.tasks.register('cafebabeModel') { t ->
+            t.doLast {
+                def f = new File(out, (p.path == ':' ? 'root' : p.path.replaceAll('[^\\w.-]+', '_')) + '.json')
+                f.parentFile.mkdirs()
+                f.setText(JsonOutput.toJson(CafebabeModel.module(p)), 'UTF-8')
+            }
+        }
+    }
+}
+
+if (out != null && props['cafebabe.fetch'] != null) {
+    gradle.allprojects { p ->
+        p.tasks.register('cafebabeFetch') { t ->
+            t.doLast {
+                def lines = []
+                props['cafebabe.fetch'].split(',').each { String gav ->
+                    try {
+                        def c = p.configurations.detachedConfiguration(p.dependencies.create(gav))
+                        c.transitive = !gav.endsWith(':sources')
+                        c.resolve().each { lines << it.path }
+                    } catch (e) {
+                        lines << ('!' + gav + ': ' + e.message?.readLines()?.first())
+                    }
+                }
+                new File(out).setText(lines.join('\n'), 'UTF-8')
+            }
+        }
+    }
+}
+
+class CafebabeModel {
+    static Map module(def p) {
+        Map m = [path: p.path, name: p.name, group: String.valueOf(p.group ?: ''), version: String.valueOf(p.version),
+                 dir: p.projectDir.path, buildFile: p.buildFile.path, target: buildDir(p).path,
+                 gradleVersion: p.gradle.gradleVersion, javaHome: System.getProperty('java.home'), rootDir: p.rootDir.path,
+                 tasks: (p.tasks.names as List).sort()]
+        def sets = p.extensions.findByName('sourceSets')
+        def main = sets?.findByName('main')
+        if (main == null) { m.packaging = 'pom'; return m }
+        m.packaging = p.plugins.hasPlugin('war') ? 'war' : 'jar'
+        def test = sets.findByName('test')
+        Map a = set(p, main), b = test == null ? [:] : set(p, test)
+        m.sources = a.sources; m.testSources = b.sources ?: []
+        m.classes = a.classes; m.testClasses = b.classes ?: new File(buildDir(p), 'classes/java/test').path
+        m.otherClasses = a.otherClasses; m.testOtherClasses = b.otherClasses ?: []
+        m.resources = a.resources; m.testResources = b.resources ?: []
+        m.resourcesOutput = a.resourcesOutput; m.testResourcesOutput = b.resourcesOutput
+        m.annotations = a.annotations; m.testAnnotations = b.annotations
+        m.compiler = a.compiler; m.testCompiler = b.compiler
+        m.generators = ((a.generators ?: []) + (b.generators ?: [])).unique()
+
+        Map deps = [:]
+        List problems = []
+        classpath(p, main.compileClasspathConfigurationName, 'cc', deps, problems)
+        classpath(p, main.runtimeClasspathConfigurationName, 'rc', deps, problems)
+        if (test != null) {
+            classpath(p, test.compileClasspathConfigurationName, 'tcc', deps, problems)
+            classpath(p, test.runtimeClasspathConfigurationName, 'trc', deps, problems)
+        }
+        m.dependencies = deps.values() as List
+        m.problems = problems.unique()
+        def c = p.configurations.findByName(test?.runtimeClasspathConfigurationName ?: main.runtimeClasspathConfigurationName)
+        try {
+            if (c != null && c.canBeResolved) m.tree = tree(c.incoming.resolutionResult.root, new HashSet(), 0)
+        } catch (e) { m.problems << String.valueOf(e.message) }
+
+        def t = p.tasks.findByName('test')
+        if (t instanceof Test) m.test = testTask(t)
+        return m
+    }
+
+    static File buildDir(def p) {
+        try { return p.layout.buildDirectory.get().asFile } catch (Throwable ignored) { return p.buildDir }
+    }
+
+    static Map set(def p, def ss) {
+        Set roots = new LinkedHashSet()
+        ss.java.srcDirs.each { roots << it.path }
+        def groovy = null
+        try { groovy = ss.extensions.findByName('groovy') } catch (Throwable ignored) { }
+        if (groovy == null) try { groovy = ss.groovy } catch (Throwable ignored) { }
+        if (groovy != null) groovy.srcDirs.each { roots << it.path }
+        def jc = p.tasks.findByName(ss.compileJavaTaskName)
+        String classes = null
+        try { classes = ss.java.destinationDirectory.get().asFile.path } catch (Throwable ignored) { }
+        if (classes == null) try { classes = jc.destinationDir.path } catch (Throwable ignored) { }
+        if (classes == null) classes = new File(buildDir(p), 'classes/java/' + ss.name).path
+        Map r = [sources: roots as List, classes: classes]
+        r.otherClasses = ss.output.classesDirs.files.collect { it.path }.findAll { it != classes }
+        r.resources = ss.resources.srcDirs.collect { [dir: it.path, filtering: false, includes: [], excludes: []] }
+        r.resourcesOutput = ss.output.resourcesDir?.path
+
+        Map c = [:]
+        List args = []
+        if (jc != null) {
+            try { if (jc.options.release.isPresent()) c.release = String.valueOf(jc.options.release.get()) } catch (Throwable ignored) { }
+            c.source = jc.sourceCompatibility
+            c.target = jc.targetCompatibility
+            try {
+                // Without one set, the toolchain is just the JVM Gradle runs on.
+                def set = p.extensions.findByName('java')?.toolchain?.languageVersion?.isPresent()
+                def tc = set ? jc.javaCompiler.getOrNull() : null
+                if (tc != null) { c.toolchain = String.valueOf(tc.metadata.languageVersion.asInt()); c.toolchainHome = tc.metadata.installationPath.asFile.path }
+            } catch (Throwable ignored) { }
+            jc.options.compilerArgs.each { args << String.valueOf(it) }
+            try { jc.options.compilerArgumentProviders.each { pr -> pr.asArguments().each { args << String.valueOf(it) } } } catch (Throwable ignored) { }
+            c.encoding = jc.options.encoding
+            def gen = null
+            try { gen = jc.options.generatedSourceOutputDirectory.getAsFile().getOrNull() } catch (Throwable ignored) { }
+            if (gen == null) try { gen = jc.options.annotationProcessorGeneratedSourcesDirectory } catch (Throwable ignored) { }
+            if (gen != null) { r.annotations = gen.path; roots << gen.path; r.sources = roots as List }
+        }
+        if (args.remove('-parameters')) c.parameters = 'true'
+        if (args.contains('--enable-preview')) { args.remove('--enable-preview'); c.enablePreview = 'true' }
+        def proc = args.find { it.startsWith('-proc:') }
+        if (proc != null) { args.remove(proc); c.proc = proc.substring(6) }
+        c.args = args
+        List path = []
+        try { if (ss.annotationProcessorPath != null) path = ss.annotationProcessorPath.files.collect { it.path } } catch (Throwable ignored) { }
+        c.processorPath = path
+        // Since Gradle 5 processors come only from the annotationProcessor configuration.
+        if (path.isEmpty() && c.proc == null) c.proc = 'none'
+        r.compiler = c
+
+        Set gen = new LinkedHashSet()
+        def names = [ss.compileJavaTaskName]
+        try { names << ss.getCompileTaskName('groovy') } catch (Throwable ignored) { }
+        names.each { n ->
+            def t = p.tasks.findByName(n)
+            if (t == null) return
+            try {
+                t.taskDependencies.getDependencies(t).each { d -> if (generator(d)) gen << d.path }
+            } catch (Throwable ignored) { }
+        }
+        r.generators = gen as List
+        return r
+    }
+
+    /** Tasks that compile tasks wait for, and that make sources rather than classes or archives. */
+    static boolean generator(def t) {
+        if (t instanceof AbstractCompile || t instanceof AbstractArchiveTask || t instanceof ProcessResources) return false
+        if (t.name ==~ /(\w*[cC]lasses|\w*[jJ]ar|clean\w*|cafebabe\w*)/) return false
+        return !t.class.name.contains('Kotlin') && !t.class.name.contains('Kapt') // compiled, not generated
+    }
+
+    static void classpath(def p, String name, String key, Map deps, List problems) {
+        def conf = p.configurations.findByName(name)
+        if (conf == null || !conf.canBeResolved) return
+        def arts
+        try {
+            arts = conf.incoming.artifactView { it.lenient(true) }.artifacts
+            arts.artifacts.each { a ->
+                def id = a.id.componentIdentifier
+                File f = a.file
+                Map d
+                if (id instanceof ProjectComponentIdentifier && current(id)) {
+                    d = [project: id.projectPath, file: f.path]
+                    if (f.name.contains('test-fixtures')) d.classifier = 'test-fixtures'
+                } else if (id instanceof ModuleComponentIdentifier) {
+                    d = [groupId: id.group, artifactId: id.module, version: id.version, file: f.path]
+                    String base = id.module + '-' + id.version + '-'
+                    if (f.name.startsWith(base) && f.name.endsWith('.jar')) d.classifier = f.name.substring(base.length(), f.name.length() - 4)
+                } else {
+                    d = [groupId: '', artifactId: f.name.replaceAll(/\.jar$/, ''), version: '', file: f.path]
+                }
+                String k = d.project != null ? 'project:' + d.project + ':' + (d.classifier ?: '') : f.path
+                Map e = deps.get(k)
+                if (e == null) { e = d + [in: []]; deps.put(k, e) }
+                if (!e.in.contains(key)) e.in << key
+            }
+            arts.failures.each { problems << String.valueOf(it.message) }
+        } catch (e) {
+            problems << String.valueOf(e.message)
+        }
+    }
+
+    static boolean current(def id) {
+        try { return id.build.isCurrentBuild() } catch (Throwable ignored) { return true }
+    }
+
+    static List tree(def c, Set seen, int depth) {
+        List out = []
+        if (depth > 12) return out
+        c.dependencies.each { dep ->
+            if (dep instanceof UnresolvedDependencyResult) {
+                def r = dep.requested
+                if (r instanceof ModuleComponentSelector) out << [groupId: r.group, artifactId: r.module, version: r.version, unresolved: true]
+                return
+            }
+            if (!(dep instanceof ResolvedDependencyResult) || dep.constraint) return
+            def sel = dep.selected, id = sel.id, req = dep.requested
+            Map o
+            if (id instanceof ProjectComponentIdentifier) o = [project: id.projectPath, artifactId: id.projectName]
+            else if (id instanceof ModuleComponentIdentifier) {
+                String asked = req instanceof ModuleComponentSelector && req.version ? req.version : id.version
+                o = [groupId: id.group, artifactId: id.module, version: asked]
+                if (asked != id.version) o.omitted = id.version
+            } else return
+            if (seen.add(id)) {
+                List kids = tree(sel, seen, depth + 1)
+                if (!kids.isEmpty()) o.children = kids
+            }
+            out << o
+        }
+        return out
+    }
+
+    static Map testTask(def t) {
+        List jvm = t.jvmArgs.collect { String.valueOf(it) }
+        try { t.jvmArgumentProviders.each { pr -> pr.asArguments().each { jvm << String.valueOf(it) } } } catch (Throwable ignored) { }
+        Map env = [:]
+        t.environment.each { k, v -> if (System.getenv(String.valueOf(k)) != String.valueOf(v)) env[String.valueOf(k)] = String.valueOf(v) }
+        Map sys = [:]
+        t.systemProperties.each { k, v -> sys[String.valueOf(k)] = String.valueOf(v) }
+        List inc = [], exc = []
+        try { inc.addAll(t.includes); exc.addAll(t.excludes) } catch (Throwable ignored) { }
+        return [jvmArgs: jvm, systemProperties: sys, environment: env, workingDirectory: t.workingDir.path,
+                includes: inc, excludes: exc, maxHeapSize: t.maxHeapSize]
+    }
+}

@@ -16,6 +16,11 @@ M.defaults = {
     generate_sources = true, -- run code generators (OpenAPI, Avro, JAXB, ...) and annotation processors if their code is missing
     download_sources = true, -- fetch library sources on first navigation
   },
+  --- Gradle builds are imported when there is no pom.xml; auto_import, generate_sources and download_sources
+  --- above apply to them as well.
+  gradle = {
+    command = nil, ---@type string? default: the project's gradlew (also from a parent folder in the repository), else gradle
+  },
   format = {
     --- Eclipse formatter profile for Java, e.g. vim.fn.stdpath("config") .. "/code-styles/eclipse.xml"
     profile = nil, ---@type string?

@@ -16,7 +16,7 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /**
- * Incremental compiler writing to Maven's own output directories. A source is stale when its class file is
+ * Incremental compiler writing to the build tool's own output directories. A source is stale when its class file is
  * missing or older; textual dependents of stale sources are recompiled with it.
  */
 public final class Builder {
@@ -81,7 +81,7 @@ public final class Builder {
 
     /** Fingerprint of everything besides sources that compiled classes depend on. */
     private String setup(Scope s) {
-        StringBuilder sb = new StringBuilder(jdk.full()).append(s.module.compiler());
+        StringBuilder sb = new StringBuilder(jdk.full()).append(s.compiler());
         for (Path p : s.jars()) sb.append(p).append(p.toFile().lastModified());
         return Integer.toHexString(sb.toString().hashCode());
     }
@@ -152,9 +152,7 @@ public final class Builder {
     }
 
     /** Folder for the code of annotation processors; null when they are switched off. */
-    private static Path processed(Scope s) {
-        return "none".equals(J.str(s.module.compiler(), "proc")) ? null : s.module.target.resolve(s.test ? "generated-test-sources/test-annotations" : "generated-sources/annotations");
-    }
+    private static Path processed(Scope s) { return s.annotations(); }
 
     private static void clear(Path dir) throws IOException {
         if (!Files.isDirectory(dir)) return;
@@ -187,7 +185,7 @@ public final class Builder {
         a.add("out=" + s.output());
         a.add("cp=" + s.output());
         for (Path p : s.classpath()) a.add("cp=" + p);
-        JsonObject c = s.module.compiler();
+        JsonObject c = s.compiler();
         int level = s.module.level();
         List<String> o = new ArrayList<>(List.of("-g", "-encoding", "UTF-8", "-nowarn"));
         if (level > 0 && level <= jdk.version()) {
@@ -245,7 +243,7 @@ public final class Builder {
             Path dir = Path.of(J.str(res, "dir"));
             if (!Files.isDirectory(dir)) continue;
             String tp = J.str(res, "targetPath");
-            Path to = tp == null ? s.output() : s.output().resolve(tp);
+            Path to = tp == null ? s.resourcesOutput() : s.resourcesOutput().resolve(tp);
             boolean filter = J.bool(res, "filtering", false);
             List<PathMatcher> inc = globs(J.strs(res, "includes")), exc = globs(J.strs(res, "excludes"));
             Files.walkFileTree(dir, new SimpleFileVisitor<>() {

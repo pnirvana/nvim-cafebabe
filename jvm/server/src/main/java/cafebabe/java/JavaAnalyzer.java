@@ -72,7 +72,7 @@ public final class JavaAnalyzer {
     private URLClassLoader lombok(Scope scope) {
         return lombok.computeIfAbsent(scope, s -> {
             List<Path> candidates = new ArrayList<>(s.jars());
-            for (String p : J.strs(s.module.compiler(), "processorPath")) candidates.add(Path.of(p));
+            for (String p : J.strs(s.compiler(), "processorPath")) candidates.add(Path.of(p));
             for (Path p : candidates) {
                 if (!p.getFileName().toString().startsWith("lombok-") || p.getFileName().toString().contains("mapstruct")) continue;
                 // Lombok breaks on compilers newer than itself, and we run our own JDK's compiler: prefer the bundled, newer one.
@@ -92,9 +92,9 @@ public final class JavaAnalyzer {
         List<String> o = new ArrayList<>(List.of("-implicit:none", "-Xprefer:source", "-XDshould-stop.ifError=FLOW", "-XDcompilePolicy=attr", "-XDide", "-g", "-parameters", "-Xmaxerrs", "1000", "-Xmaxwarns", "1000"));
         int running = Runtime.version().feature(), level = scope.module.level();
         if (fm.module == null && level >= 8 && level <= running) o.addAll(List.of("-source", "" + level, "-target", "" + level));
-        if ("true".equals(J.str(scope.module.compiler(), "enablePreview")) && level == running) o.add("--enable-preview");
+        if ("true".equals(J.str(scope.compiler(), "enablePreview")) && level == running) o.add("--enable-preview");
         o.add(lint ? "-Xlint:-options,deprecation,removal,unchecked,cast,fallthrough,divzero,empty,finally,overrides,static,try" : "-Xlint:none");
-        List<String> args = J.strs(scope.module.compiler(), "args");
+        List<String> args = J.strs(scope.compiler(), "args");
         for (int i = 0; i + 1 < args.size(); i++) if (args.get(i).equals("--add-exports") || args.get(i).equals("--add-modules")) o.addAll(List.of(args.get(i), args.get(i + 1)));
         URLClassLoader lk = process ? lombok(scope) : null;
         if (lk == null) o.add("-proc:none");

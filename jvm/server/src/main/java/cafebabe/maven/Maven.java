@@ -15,8 +15,10 @@ import java.util.stream.Stream;
 /** Runs the user's Maven. */
 public final class Maven {
     public static final class ImportFailed extends Exception {
-        ImportFailed(String m) { super(m); }
+        public ImportFailed(String m) { super(m); }
     }
+
+    public static ImportFailed failed(String m) { return new ImportFailed(m); }
 
     private final Path dist, cache;
     public volatile List<String> profiles = List.of();

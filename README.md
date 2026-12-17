@@ -1,13 +1,13 @@
 # cafebabe
 
-Java, Groovy, Spock, Maven, Spring and Lombok support for Neovim, built around its own language server. One symbol model covers
+Java, Groovy, Spock, Maven, Gradle, Spring and Lombok support for Neovim, built around its own language server. One symbol model covers
 all languages, so navigation, references and renames cross between Java, Groovy and specs. No jdtls, no
 groovy-language-server, no neotest. The debugger has its own window; `nvim-dap` connects it.
 
 ## Install (LazyVim)
 
-Needs Neovim 0.11 and JDK 21 or newer for the server (projects can use any JDK from 8). `mvn` is only needed for projects
-without a Maven wrapper.
+Needs Neovim 0.11 and JDK 21 or newer for the server (projects can use any JDK from 8). `mvn` and `gradle` are only needed for
+projects without a Maven or Gradle wrapper.
 
 ```lua
 -- ~/.config/nvim/lua/plugins/cafebabe.lua
@@ -27,10 +27,12 @@ lazy.nvim compiles the server with Maven on install, which downloads its depende
 `:Lazy build nvim-cafebabe` to repeat that step, and `:checkhealth cafebabe` if something is off.
 
 **Early version.** So far it has only been tested on macOS (Apple silicon) with Neovim 0.11.6 and LazyVim. Linux and
-Windows are untested. Maven 3.6.3, 3.8, 3.9, 3.10 and 4.0.0-rc-7 work, installed or through `mvnw`.
+Windows are untested. Maven 3.6.3, 3.8, 3.9, 3.10 and 4.0.0-rc-7 work, installed or through `mvnw`; Gradle 6.9, 8.10 and
+9.1 through `gradlew`, with Groovy or Kotlin build scripts.
 
-A project's `mvnw` is preferred over `mvn`, also when it lies in a parent folder of the same Git repository or is not
-marked executable. Opening a project runs its Maven build setup, so only open projects you trust.
+A project's `mvnw` or `gradlew` is preferred over `mvn` or `gradle`, also when it lies in a parent folder of the same Git
+repository or is not marked executable. Opening a project runs its Maven or Gradle build setup, so only open projects you
+trust.
 
 ## What it does
 
@@ -58,9 +60,11 @@ marked executable. Opening a project runs its Maven build setup, so only open pr
 - **Actions** (`<leader>ca`): insert a missing `;`, bracket, brace or quote, import, organize imports, create class/method/field, implement methods, try/catch and
   throws, generate constructor/accessors/equals/toString, extract variable/constant/method, inline variable,
   create test.
-- **Build**: incremental, mixed Java and Groovy, with the project's own Groovy version, into Maven's `target`.
+- **Build**: incremental, mixed Java and Groovy, with the project's own Groovy version, into Maven's `target` or Gradle's `build`
+  folders, so Gradle and Maven find the classes up to date.
   Errors go to the quickfix list.
-- **Tests**: JUnit 3 to 6, Spock and TestNG, started without Maven. Live tree, output per test, rerun of exactly what
+- **Tests**: JUnit 3 to 6, Spock and TestNG, started without Maven or Gradle, with the settings of Surefire or of the
+  `test` task (JVM arguments, system properties, environment). Live tree, output per test, rerun of exactly what
   failed, failures as diagnostics, watch mode. Specifications and test classes that inherit tests; an abstract one
   asks which of its classes should run.
 - **Debug**: main classes and tests in one [window](#debugging) with frames, variables, watches and console; values at
@@ -69,11 +73,16 @@ marked executable. Opening a project runs its Maven build setup, so only open pr
 - **Generated sources**: after importing, the pom's code generators (OpenAPI, Avro, JAXB, ANTLR, ...) and annotation
   processors (MapStruct, ...) run if their code is missing, and Maven is asked which folders they use, wherever those
   are. `<leader>jG` runs them again, for example after changing a schema. `maven = { generate_sources = false }` leaves
-  that to you. Classes a build has compiled without Cafebabe finding their source are used as they are and open
+  that to you. In Gradle builds the tasks that the compile tasks depend on run, for example `openApiGenerate`. Classes
+  a build has compiled without Cafebabe finding their source are used as they are and open
   decompiled.
 - **Maven**: automatic import, lifecycle/plugins/dependencies/profiles window, where dependencies unfold down to the
   packages, classes and files in their jar, search over all dependencies including transitive ones, goals, completion and navigation in
   `pom.xml`, adding dependencies from Maven Central.
+- **Gradle**: builds with a `settings.gradle(.kts)` or `build.gradle(.kts)` and no `pom.xml` are imported through
+  Gradle itself, with an init script that reads each project's source sets, resolved classpaths, compiler settings
+  and `test` task. Saving a build script imports again. The same window lists each project's tasks and its
+  dependency tree; `:Cafebabe gradle <tasks>` runs tasks, and dependencies from Maven Central go into `build.gradle`.
 
 ## Other editors
 
@@ -94,13 +103,13 @@ format and debug keys work as usual.
 | `<leader>tl` / `tf` | run last / failed | `<leader>jh` | hot swap while debugging |
 | `<leader>td` | debug nearest | `<leader>jt` / `jT` | go to / create test |
 | `<leader>ts` / `to` | test window / output | `<leader>jo` / `jg` / `ji` | organize imports / generate / implement |
-| `<leader>tS` / `tw` | stop / watch | `<leader>jm` / `jR` | Maven window / reload project |
+| `<leader>tS` / `tw` | stop / watch | `<leader>jm` / `jR` | Maven/Gradle window / reload project |
 | `<leader>je` | Spring endpoints | `<leader>jn` | Spring beans |
 | `<leader>jc` / `jC` | call hierarchy / class hierarchy | `gai` / `gao` | callers / calls in a picker (LazyVim) |
 | `<leader>jD` | find dependency, also transitive | `<leader>jG` | generate sources |
 | `<leader>jf` | find class, also in dependencies | visual `<leader>jv` `jc` `jm` | extract variable, constant, method |
 
-In the Maven window `/` searches all dependencies, folded or not, and unfolds the tree to the one you pick; `n` and
+In the Maven/Gradle window `/` searches all dependencies, folded or not, and unfolds the tree to the one you pick; `n` and
 `N` then go to the other places that need it. Grey entries are the ones Maven takes from another place in the tree,
 with `→` and the version used if it differs. `?` searches just the visible lines.
 
@@ -192,7 +201,9 @@ format = {
   analysed. `this`, `target` and `args` in pointcuts are taken to match. `diagnostics.spring = false` turns all Spring
   checks off.
 - Renames don't reach JSON field names or untyped maps, which may matter for classes used as request bodies.
-- Gradle and Kotlin are not supported.
+- Kotlin is not supported: Kotlin sources are not analysed, though classes that Gradle compiled from them are on the
+  classpath. Gradle builds import only the `main` and `test` source sets of each project (not, for example,
+  `integrationTest` or `testFixtures`), and projects of included builds count as libraries.
 - Groovy is dynamic: names that can't be resolved statically are reported as information, not as errors.
 - The built-in compiler runs no Maven plugins. Run `mvn generate-sources` once for generated code; output in
   `target/generated-sources` is picked up.
@@ -210,12 +221,14 @@ nvim --clean --headless -l tests/generated.lua          # code from Maven plugin
 nvim --clean --headless -l tests/hierarchy.lua          # the call and type hierarchy window
 nvim --clean --headless -l tests/standalone.lua         # the server alone, through bin/cafebabe-lsp
 nvim --clean --headless -l tests/maven.lua mvnw 3.9.12   # one Maven version; options are listed in the file
+nvim --clean --headless -l tests/gradle.lua             # a Gradle build: import, generators, tests, tasks
 nvim --clean --headless -l tests/library.lua            # dependencies: sources, decompiled code, references
 nvim --clean --headless -l tests/indent.lua             # typing Spock code with indented labels
 ```
 
 `jvm/server` is the language server, test/run service and debug adapter; `jvm/runner` runs inside the project's JVM
-(compiler and test launcher, Java 8 bytecode); `jvm/maven-ext` exports the project model from a real Maven run.
+(compiler and test launcher, Java 8 bytecode); `jvm/maven-ext` exports the project model from a real Maven run, as
+`jvm/server/src/main/resources/cafebabe/gradle/cafebabe.init.gradle` does from a Gradle run.
 
 ## License
 

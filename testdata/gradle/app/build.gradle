@@ -1,0 +1,17 @@
+plugins {
+    id 'application'
+}
+
+java { sourceCompatibility = JavaVersion.VERSION_17 }
+
+application { mainClass = 'g.app.App' }
+
+dependencies {
+    implementation project(':core')
+    compileOnly 'org.projectlombok:lombok:1.18.44'
+    annotationProcessor 'org.projectlombok:lombok:1.18.44'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test { useJUnitPlatform() }

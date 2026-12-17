@@ -1,4 +1,4 @@
---- Maven tool window and goal runner.
+--- Maven and Gradle tool window, goal and task runner.
 local server = require("cafebabe.server")
 local ui = require("cafebabe.ui")
 
@@ -6,6 +6,11 @@ local M = {}
 
 local ns = vim.api.nvim_create_namespace("cafebabe.maven")
 local PHASES = { "clean", "validate", "compile", "test", "package", "verify", "install", "deploy", "site" }
+--- Tasks shown for each Gradle project, when it has them.
+local TASKS = { "clean", "classes", "test", "check", "assemble", "build", "jar", "run", "bootRun", "bootJar", "publishToMavenLocal", "dependencies" }
+
+local function gradle(p) return p and p.tool == "gradle" end
+local function tool(p) return gradle(p) and "gradle" or "mvn" end
 local state = { open = {}, skip_tests = false, jars = {} } -- jars: "g:a:v:c!dir" -> entries, or false while loading
 local render
 
@@ -16,40 +21,60 @@ end
 
 local last
 
---- Runs goals in a terminal. opts: {module = "g:a", also_make = bool}
+--- Problems in the output of javac, Groovy, Kotlin and Maven.
+local function problem(l)
+  local kind, f, ln, col, msg = l:match("%[(%u+)%]%s+(/.-):%[(%d+),(%d+)%]%s*(.*)")
+  if f and (kind == "ERROR" or kind == "WARNING") then return { filename = f, lnum = tonumber(ln), col = tonumber(col), text = msg, type = kind:sub(1, 1) } end
+  f, ln, kind, msg = l:match("^(/.-%.%a+):(%d+): (%a+): (.*)") -- javac
+  if f and (kind == "error" or kind == "warning") then return { filename = f, lnum = tonumber(ln), text = msg, type = kind:sub(1, 1):upper() } end
+  kind, f, ln, col, msg = l:match("^([ew]): file://(/.-):(%d+):(%d+) (.*)") -- Kotlin
+  if f then return { filename = f, lnum = tonumber(ln), col = tonumber(col), text = msg, type = kind:upper() } end
+  f, ln, msg = l:match("^(/.-%.groovy): (%d+): (.*)") -- Groovy
+  if f then return { filename = f, lnum = tonumber(ln), text = msg, type = "E" } end
+end
+
+--- Runs Maven goals or Gradle tasks in a terminal. opts: {module = "g:a", also_make = bool}
 function M.run(goals, opts)
   opts = opts or {}
   local p = project()
-  if not p then return ui.notify("No Maven project is loaded", vim.log.levels.WARN) end
-  if not p.maven and not vim.uv.fs_stat(p.root .. "/pom.xml") then return ui.notify("This project has no pom.xml", vim.log.levels.WARN) end
+  if not p then return ui.notify("No Maven or Gradle project is loaded", vim.log.levels.WARN) end
+  if not p.maven and not gradle(p) and not vim.uv.fs_stat(p.root .. "/pom.xml") then return ui.notify("This project has no pom.xml", vim.log.levels.WARN) end
   vim.cmd("silent! wall")
   last = { goals, opts }
   local cmd = vim.deepcopy(p.mvn)
-  if opts.module and #p.modules > 1 then
-    vim.list_extend(cmd, { "-pl", opts.module })
-    if opts.also_make then cmd[#cmd + 1] = "-am" end
+  local mod = opts.module and vim.iter(p.modules):find(function(m) return m.id == opts.module end)
+  if gradle(p) then
+    -- Tasks of the root project run in every project, as on the command line.
+    local prefix = mod and type(mod.path) == "string" and mod.path ~= ":" and mod.path .. ":" or ""
+    cmd[#cmd + 1] = "--console=plain"
+    if state.skip_tests then vim.list_extend(cmd, { "-x", "test" }) end
+    for _, g in ipairs(goals) do cmd[#cmd + 1] = (g:sub(1, 1) == "-" or g:find(":", 1, true)) and g or prefix .. g end
+  else
+    if opts.module and #p.modules > 1 then
+      vim.list_extend(cmd, { "-pl", opts.module })
+      if opts.also_make then cmd[#cmd + 1] = "-am" end
+    end
+    if state.skip_tests then cmd[#cmd + 1] = "-DskipTests" end
+    vim.list_extend(cmd, goals)
   end
-  if state.skip_tests then cmd[#cmd + 1] = "-DskipTests" end
-  vim.list_extend(cmd, goals)
+  local title = tool(p) .. " " .. table.concat(goals, " ")
   ui.terminal("maven", cmd, {
-    cwd = p.root, title = "mvn " .. table.concat(goals, " "),
+    cwd = p.root, title = title,
     env = type(p.mvnHome) == "string" and { JAVA_HOME = p.mvnHome } or nil,
     on_exit = function(code, out)
       local items = {}
       for _, l in ipairs(out) do
-        l = l:gsub("\27%[[%d;]*m", ""):gsub("\r", "")
-        local kind, f, ln, col, msg = l:match("%[(%u+)%]%s+(/.-):%[(%d+),(%d+)%]%s*(.*)")
-        if f and (kind == "ERROR" or kind == "WARNING") then items[#items + 1] = { filename = f, lnum = tonumber(ln), col = tonumber(col), text = msg, type = kind:sub(1, 1) } end
+        items[#items + 1] = problem((l:gsub("\27%[[%d;]*m", ""):gsub("\r", "")))
       end
-      if #items > 0 then vim.fn.setqflist({}, " ", { title = "mvn " .. table.concat(goals, " "), items = items }) end
-      ui.notify("mvn " .. table.concat(goals, " ") .. (code == 0 and " finished" or " failed"), code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
+      if #items > 0 then vim.fn.setqflist({}, " ", { title = title, items = items }) end
+      ui.notify(title .. (code == 0 and " finished" or " failed"), code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
       server.request("cafebabe/rescan", vim.empty_dict())
     end,
   })
 end
 
 function M.last()
-  if last then M.run(last[1], last[2]) else ui.notify("No Maven goal has run yet", vim.log.levels.WARN) end
+  if last then M.run(last[1], last[2]) else ui.notify("No Maven goal or Gradle task has run yet", vim.log.levels.WARN) end
 end
 
 function M.stop() return ui.stop_terminal("maven") end
@@ -96,12 +121,24 @@ local function rows(p)
   for i, m in ipairs(p.modules) do
     local id = m.id
     if i == 1 and state.open[id] == nil then state.open[id] = true end
-    if add(0, id, true, { { m.name or m.artifactId, "CafebabeTitle" }, { "  " .. m.packaging, "CafebabeMuted" } }, { module = m }) then
+    local kind = gradle(p) and (m.packaging == "pom" and (m.path == ":" and "root" or "") or "java") or m.packaging
+    if add(0, id, true, { { m.name or m.artifactId, "CafebabeTitle" }, { "  " .. kind, "CafebabeMuted" } }, { module = m }) then
       if state.open[id .. "/life"] == nil then state.open[id .. "/life"] = i == 1 end
-      if add(1, id .. "/life", true, { { "Lifecycle" } }, { module = m }) then
+      if gradle(p) then
+        if add(1, id .. "/life", true, { { "Tasks" } }, { module = m }) then
+          local has = {}
+          for _, t in ipairs(type(m.tasks) == "table" and m.tasks or {}) do has[t] = true end
+          for _, t in ipairs(TASKS) do
+            -- The root's own list is short, but every project's tasks run from there.
+            if has[t] or m.path == ":" and vim.tbl_contains({ "clean", "test", "check", "assemble", "build" }, t) then
+              add(2, id .. "/life/" .. t, false, { { t } }, { module = m, goals = { t } })
+            end
+          end
+        end
+      elseif add(1, id .. "/life", true, { { "Lifecycle" } }, { module = m }) then
         for _, g in ipairs(PHASES) do add(2, id .. "/life/" .. g, false, { { g } }, { module = m, goals = { g }, also_make = true }) end
       end
-      if add(1, id .. "/plugins", true, { { "Plugins" } }, { module = m }) then
+      if not gradle(p) and add(1, id .. "/plugins", true, { { "Plugins" } }, { module = m }) then
         for _, pl in ipairs(m.plugins or {}) do
           local pid = id .. "/plugins/" .. pl.artifactId
           local prefix = pl.artifactId:gsub("^maven%-", ""):gsub("%-maven%-plugin$", ""):gsub("%-plugin$", "")
@@ -119,7 +156,7 @@ local function rows(p)
           end
         end
       end
-      if add(1, id .. "/deps", true, { { "Dependencies" } }, { module = m }) then
+      if m.packaging ~= "pom" and add(1, id .. "/deps", true, { { "Dependencies" } }, { module = m }) then
         --- Content of a jar, one level at a time.
         local function jar(d, depth, path, dir)
           local entries = state.jars[M.jar_key(d, dir)]
@@ -330,7 +367,7 @@ function M.toggle()
   local w = state.buf and vim.fn.win_findbuf(state.buf)[1]
   if w then return vim.api.nvim_win_close(w, true) end
   state.source = vim.api.nvim_get_current_buf()
-  if not project() then return ui.notify("No Maven project is loaded yet", vim.log.levels.WARN) end
+  if not project() then return ui.notify("No Maven or Gradle project is loaded yet", vim.log.levels.WARN) end
   if not state.buf or not vim.api.nvim_buf_is_valid(state.buf) then
     state.buf = ui.scratch("cafebabe-maven")
     ui.keymaps(state.buf, {
@@ -348,13 +385,13 @@ function M.toggle()
         if not r or not r.data.module then return end
         ui.open(r.data.module.pom)
         if r.data.dependency then vim.fn.search("<artifactId>\\s*" .. (r.data.top or r.data.dependency).artifactId, "cw") end
-      end, "Open pom.xml" },
+      end, "Open the pom.xml or build script" },
       { "t", function() state.skip_tests = not state.skip_tests render() end, "Toggle skipping tests" },
       { "e", function()
         local r = row()
-        local goals = vim.fn.input("mvn ")
+        local goals = vim.fn.input(tool(current) .. " ")
         if goals ~= "" then M.run(vim.split(goals, "%s+"), { module = r and r.data.module and r.data.module.id }) end
-      end, "Run other goals on this module" },
+      end, "Run other goals or tasks on this module" },
       { "R", function() server.request("cafebabe/reload", vim.empty_dict()) end, "Reload the project" },
       { "q", "<cmd>close<cr>", "Close" },
     })
@@ -390,16 +427,37 @@ function M.add_dependency(query)
   if query then search(query) else vim.ui.input({ prompt = "Search Maven Central: " }, search) end
 end
 
+--- Adds the dependency to the top-level dependencies block of a Gradle build script.
+local function insert_gradle(g, a, v)
+  local file = vim.api.nvim_buf_get_name(0)
+  local kts = file:match("%.kts$") ~= nil
+  local line = kts and ('implementation("%s:%s:%s")'):format(g, a, v) or ("implementation '%s:%s:%s'"):format(g, a, v)
+  local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  local at
+  for i, l in ipairs(lines) do if l:match("^dependencies%s*{") then at = i end end
+  if at then
+    local indent = (lines[at + 1] or ""):match("^(%s+)%S") or "    "
+    vim.api.nvim_buf_set_lines(0, at, at, false, { indent .. line })
+    vim.api.nvim_win_set_cursor(0, { at + 1, #indent })
+  else
+    vim.api.nvim_buf_set_lines(0, -1, -1, false, { "", "dependencies {", "    " .. line, "}" })
+    vim.api.nvim_win_set_cursor(0, { vim.api.nvim_buf_line_count(0) - 1, 4 })
+  end
+  ui.notify("Added " .. a .. ". Save the build script to import it.")
+end
+
 function M.insert(g, a, v)
   local p = project()
-  if vim.fs.basename(vim.api.nvim_buf_get_name(0)) ~= "pom.xml" then
+  local name = vim.fs.basename(vim.api.nvim_buf_get_name(0))
+  if name ~= "pom.xml" and not (gradle(p) and name:match("^build%.gradle")) then
     local best
     for _, m in ipairs(p and p.modules or {}) do
       if vim.startswith(vim.api.nvim_buf_get_name(0), m.dir .. "/") and (not best or #m.dir > #best.dir) then best = m end
     end
-    if not best then return ui.notify("No pom.xml for this file", vim.log.levels.WARN) end
+    if not best then return ui.notify(gradle(p) and "No build script for this file" or "No pom.xml for this file", vim.log.levels.WARN) end
     vim.cmd.edit(vim.fn.fnameescape(best.pom))
   end
+  if gradle(p) then return insert_gradle(g, a, v) end
   local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
   -- The project's own <dependencies>, not those of plugins, profiles or dependencyManagement.
   local depth, at = {}, nil

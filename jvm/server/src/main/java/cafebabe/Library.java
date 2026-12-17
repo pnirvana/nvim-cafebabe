@@ -96,6 +96,18 @@ public final class Library {
         return d > 0 ? fqn.substring(0, d) : fqn;
     }
 
+    /** The sources archive next to the jar: in the same folder for Maven, in a sibling folder in Gradle's cache. */
+    static Path sources(Path jar, String id) {
+        Path src = jar.resolveSibling(id + "-sources.jar");
+        if (Files.exists(src)) return src;
+        Path version = jar.getParent() == null ? null : jar.getParent().getParent();
+        if (version == null || !jar.toString().contains("files-2.1")) return null;
+        try (var dirs = Files.list(version)) {
+            for (Path d : dirs.toList()) if (Files.exists(d.resolve(id + "-sources.jar"))) return d.resolve(id + "-sources.jar");
+        } catch (IOException ignored) { }
+        return null;
+    }
+
     /** A readable source file for the type, extracted from a sources archive or decompiled. */
     public Path source(Scope scope, String fqn) {
         String top = top(fqn), rel = top.replace('.', '/');
@@ -104,8 +116,8 @@ public final class Library {
                 if (!classes(jar).contains(top)) continue;
                 String id = id(jar);
                 Path dir = cache.resolve(id);
-                Path src = jar.resolveSibling(id + "-sources.jar");
-                if (Files.exists(src)) {
+                Path src = sources(jar, id);
+                if (src != null) {
                     for (String ext : new String[] {".java", ".groovy"}) {
                         Path out = dir.resolve(rel + ext);
                         if (Files.exists(out) || extract(src, rel + ext, out)) return known(out, scope);

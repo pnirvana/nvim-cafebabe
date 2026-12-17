@@ -1,4 +1,4 @@
-*cafebabe.txt*  Java, Groovy, Spock, Maven, Spring and Lombok
+*cafebabe.txt*  Java, Groovy, Spock, Maven, Gradle, Spring and Lombok
 
 SETUP                                                        *cafebabe-setup*
 >lua
@@ -21,18 +21,20 @@ COMMANDS                                                         *:Cafebabe*
 :Cafebabe pause | debug-keys              pause; single-letter keys on or off
 :Cafebabe tests | watch                   test window, rerun on save
 :Cafebabe goto-test | create-test
-:Cafebabe maven | mvn {goals}             Maven window, run goals; dependencies in
-                                          the window unfold into their jar
+:Cafebabe maven | mvn {goals}             Maven or Gradle window, run goals;
+                                          dependencies unfold into their jar
+:Cafebabe gradle {tasks}                  run Gradle tasks
 :Cafebabe dependency [name]               find a dependency in the tree, also a
-                                          transitive one; / in the Maven window
-:Cafebabe add-dependency [query]          search Maven Central
+                                          transitive one; / in that window
+:Cafebabe add-dependency [query]          search Maven Central, add to the pom
+                                          or build.gradle
 :Cafebabe class [name]                    find a class, also in dependencies, JDK
 :Cafebabe download-sources                sources for a decompiled library file
 :Cafebabe endpoints | beans               pick a Spring endpoint or bean
 :Cafebabe status                          what the server is doing
 :Cafebabe call-hierarchy                  callers of a method and what it calls
 :Cafebabe type-hierarchy                  subtypes and supertypes of a class
-:Cafebabe generate-sources                run the code generators of the pom again
+:Cafebabe generate-sources                run the code generators again
 :Cafebabe reload | restart | log
 :Cafebabe organize-imports | copy-reference
 

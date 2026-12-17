@@ -1,6 +1,6 @@
 # The language server on its own
 
-cafebabe's server is a regular language server for Java, Groovy, Spock and Maven. It speaks LSP over stdin and
+cafebabe's server is a regular language server for Java, Groovy, Spock, Maven and Gradle. It speaks LSP over stdin and
 stdout, so any editor or tool with an LSP client can use it. The Neovim plugin is one such client; this page is for
 the others.
 
@@ -22,8 +22,12 @@ itself. `dist/` has to stay together: the server also uses `runner.jar`, `maven-
 
 ## Project and settings
 
-The workspace is the `rootUri` of `initialize`: the folder with the topmost `pom.xml`, or any folder for loose files.
-After `initialized` the server imports the Maven project with the project's own Maven (`mvnw` when there is one).
+The workspace is the `rootUri` of `initialize`: the folder with the topmost `pom.xml`, else the folder with
+`settings.gradle(.kts)` (or the topmost `build.gradle(.kts)`), or any folder for loose files. After `initialized` the
+server imports the project with the project's own Maven or Gradle (`mvnw` or `gradlew` when there is one); a `pom.xml`
+wins over Gradle files in the same folder. Gradle runs with an init script that adds the tasks `cafebabeModel` and
+`cafebabeFetch`; the build itself is not changed. Build scripts are not analysed: send no `didOpen` for them, but
+`cafebabe/rescan` or `didSave` of any file after they change.
 Requests that arrive before the import has finished wait for it, so the first answers can take as long as the
 import. When it is done, the server sends `cafebabe/project` (below).
 
@@ -31,12 +35,13 @@ Settings are `initializationOptions`. All are optional:
 
 | Option | Default | |
 |---|---|---|
-| `jdk` | `$JAVA_HOME` if new enough, else the closest installed JDK | JDK for compiling, running and Maven |
+| `jdk` | `$JAVA_HOME` if new enough, else the closest installed JDK | JDK for compiling, running and Maven; Gradle runs on it if its version supports it, else on the newest JDK it supports |
 | `mvn` | the project's `mvnw`, else `mvn` | Maven command |
+| `gradle` | the project's `gradlew`, else `gradle` | Gradle command |
 | `profiles` | `[]` | Maven profiles, `"!name"` turns one off |
 | `cache` | `~/.cache/cafebabe` | imported projects, library sources, decompiled classes |
-| `autoImport` | `true` | import again when a pom changes on disk |
-| `generateSources` | `true` | run the pom's code generators and annotation processors if their code is missing |
+| `autoImport` | `true` | import again when a pom or build script changes on disk |
+| `generateSources` | `true` | run the code generators (Maven plugins, or the tasks Gradle's compile tasks depend on) and annotation processors if their code is missing |
 | `downloadSources` | `true` | fetch sources of a library on first navigation into it |
 | `spring` | `"on"` | Spring diagnostics: missing beans, unknown properties, ... |
 | `inspect` | `true` | IntelliJ-style inspections |
@@ -68,7 +73,7 @@ Everything a Java IDE does beyond editing goes through these messages. The Neovi
 
 | Method | Params | |
 |---|---|---|
-| `cafebabe/project` | `{ root, maven, error, mvn, mavenVersion, jdk: { home, version }, profiles, activeProfiles, modules: [{ id, artifactId, version, name, packaging, dir, pom, level, plugins, tree, problems }] }` | after each import; `tree` is the dependency tree with `children`, `scope` and `omitted` (the version Maven took instead) |
+| `cafebabe/project` | `{ root, maven, tool, error, mvn, mavenVersion, jdk: { home, version }, profiles, activeProfiles, modules: [{ id, artifactId, version, name, packaging, dir, pom, level, plugins, tree, problems, path, tasks }] }` | after each import; `maven` is true once any build was imported, `tool` is `"maven"` or `"gradle"`. For Gradle `mvn` is the Gradle command, `mavenVersion` Gradle's version, `pom` the build script, `path` the project path (`:app`), `tasks` its task names, and a project without Java has packaging `pom`. `tree` is the dependency tree with `children`, `scope` and `omitted` (the version the build took instead) |
 | `cafebabe/test` | `{ run, event, ... }` | a test run reports, see below |
 | `cafebabe/status` | `{ text }` | what a running build or download is doing |
 | `cafebabe/sources` | `{ artifact, dir, ok, asked }` | sources of a library were downloaded (`ok`) or not; files below `dir` were decompiled and can be swapped for them |
@@ -89,9 +94,9 @@ Everything a Java IDE does beyond editing goes through these messages. The Neovi
 | `cafebabe/debug` | `{}` | `{ port }`: a Debug Adapter Protocol server on that port (see below) |
 | `cafebabe/stepTargets` | `{ uri, line }` | `[{ name, owner, nth, label }]`: calls on a line; pass one as `target` of the DAP `stepIn` to step into that call |
 | `cafebabe/completeExpression` | `{ uri, line, text, col }` | completion items for an expression typed while debugging, as at that line |
-| `cafebabe/reload` | `{ profiles? }` | imports the Maven project again |
+| `cafebabe/reload` | `{ profiles? }` | imports the Maven or Gradle project again |
 | `cafebabe/generateSources` | `{}` | runs the code generators of the pom again |
-| `cafebabe/rescan` | `{}` | looks for changes made outside the editor, after running Maven for instance |
+| `cafebabe/rescan` | `{}` | looks for changes made outside the editor, after running Maven or Gradle for instance |
 | `cafebabe/describe` | `{}` | the same as `cafebabe/project` |
 | `cafebabe/classes` | `{ query }` | `[{ class, name, package, from }]`: classes of the project, its dependencies and the JDK |
 | `cafebabe/class` | `{ class, uri }` | `Location` of a class's source, extracted or decompiled if necessary |

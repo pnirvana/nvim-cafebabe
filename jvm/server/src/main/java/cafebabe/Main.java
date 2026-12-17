@@ -4,6 +4,7 @@ import cafebabe.Project.Module;
 import cafebabe.Rpc.RpcError;
 import cafebabe.Sources.Source;
 import cafebabe.debug.DebugServer;
+import cafebabe.gradle.Gradle;
 import cafebabe.maven.*;
 import cafebabe.run.*;
 
@@ -17,7 +18,7 @@ import java.util.regex.*;
 
 /**
  * Language server entry point. The main thread reads messages; everything touching the analysers runs in arrival
- * order on one analysis thread; builds, tests and Maven run on their own threads.
+ * order on one analysis thread; builds, tests, Maven and Gradle run on their own threads.
  */
 public final class Main {
     private static final class Cancelled extends RuntimeException {
@@ -38,6 +39,7 @@ public final class Main {
     private Actions actions;
     private final Format format = new Format();
     private Maven maven;
+    private Gradle gradle;
     private Builder builder;
     private Runs runs;
     private Path root, dist;
@@ -169,7 +171,7 @@ public final class Main {
                 return;
             }
             // Without dependencies every other name would be reported.
-            if (!engine.project.maven && Files.exists(root.resolve("pom.xml"))) ds = new JsonArray();
+            if (!engine.project.maven && (Files.exists(root.resolve("pom.xml")) || Gradle.is(root))) ds = new JsonArray();
             version = s.version;
         }
         rpc.notify("textDocument/publishDiagnostics", J.obj("uri", Uris.of(p), "version", version, "diagnostics", ds));
@@ -218,16 +220,24 @@ public final class Main {
 
     private void load(boolean force) { load(force, false); }
 
+    /** A Gradle build without a pom next to it; a pom wins, as most such builds are being migrated to Maven or from it. */
+    private boolean isGradle() { return !Files.exists(root.resolve("pom.xml")) && Gradle.is(root); }
+
+    private String tool() { return isGradle() ? "Gradle" : "Maven"; }
+
+    private JsonObject cached(boolean stale) { return isGradle() ? gradle.cached(root, stale) : maven.cached(root, stale); }
+
     private void load(boolean force, boolean generate) {
-        if (!Files.exists(root.resolve("pom.xml"))) {
+        if (!Files.exists(root.resolve("pom.xml")) && !isGradle()) {
             if (!ready) on("project", () -> use(Project.plain(root)));
             return;
         }
-        JsonObject c = force ? null : maven.cached(root, false);
+        JsonObject c = force ? null : cached(false);
         if (c != null) {
             importError = null;
             on("project", () -> use(Project.of(root, c)));
-            if (importing || !generate && !(J.bool(settings, "generateSources", true) && (Generators.missing(c) || Project.of(root, c).modules.stream().anyMatch(Generators::unprocessed)))) return;
+            boolean missing = isGradle() ? Gradle.missing(c) : Generators.missing(c);
+            if (importing || !generate && !(J.bool(settings, "generateSources", true) && (missing || Project.of(root, c).modules.stream().anyMatch(Generators::unprocessed)))) return;
             importing = true;
             Thread.ofPlatform().daemon().name("generate").start(() -> {
                 try {
@@ -244,21 +254,21 @@ public final class Main {
         if (importing) return;
         importing = true;
         Thread.ofPlatform().daemon().name("import").start(() -> {
-            try (Progress p = new Progress("Importing Maven project")) {
-                JsonObject old = maven.cached(root, true);
+            try (Progress p = new Progress("Importing " + tool() + " project")) {
+                JsonObject old = cached(true);
                 if (old != null) on("project", () -> { if (!engine.project.maven) use(Project.of(root, old)); });
                 Jdks.Jdk j = jdk(guess());
-                JsonObject json = maven.importProject(root, j == null ? null : j.home());
+                JsonObject json = isGradle() ? gradle.importProject(root, j == null ? null : j.home()) : maven.importProject(root, j == null ? null : j.home());
                 importError = null;
                 on("project", () -> use(Project.of(root, json)));
                 if (generate || J.bool(settings, "generateSources", true)) generate(json, generate);
             } catch (Maven.ImportFailed e) {
                 importError = e.getMessage();
-                rpc.notify("window/showMessage", J.obj("type", 1, "message", "Maven import failed: " + e.getMessage().lines().findFirst().orElse("")));
+                rpc.notify("window/showMessage", J.obj("type", 1, "message", tool() + " import failed: " + e.getMessage().lines().findFirst().orElse("")));
                 on("project", () -> { if (!ready) use(engine.project); else touch(); rpc.notify("cafebabe/project", describe()); });
             } catch (IOException | RuntimeException e) {
                 Log.warn("import", e);
-                importError = "Could not run Maven: " + e.getMessage();
+                importError = "Could not run " + tool() + ": " + e.getMessage();
                 rpc.notify("window/showMessage", J.obj("type", 1, "message", importError));
                 on("project", () -> { if (!ready) use(engine.project); else touch(); });
             } catch (InterruptedException ignored) {
@@ -268,13 +278,14 @@ public final class Main {
         });
     }
 
-    /** Runs generators of the pom, then annotation processors whose code is missing. */
+    /** Runs generators of the build, then annotation processors whose code is missing. */
     private void generate(JsonObject json, boolean asked) throws IOException, InterruptedException {
         Project now = Project.of(root, json);
         int level = now.modules.stream().mapToInt(Module::level).max().orElse(0);
         Jdks.Jdk j = jdk(Math.max(level == 0 ? 21 : level, 17));
-        if (asked || Generators.phase(json) != null) try (Progress p = new Progress("Generating sources")) {
-            String failed = maven.generate(root, j == null ? null : j.home(), json);
+        boolean gradle = "gradle".equals(J.str(json, "tool"));
+        if (gradle ? !Gradle.generators(json).isEmpty() : asked || Generators.phase(json) != null) try (Progress p = new Progress("Generating sources")) {
+            String failed = gradle ? this.gradle.generate(root, j == null ? null : j.home(), json) : maven.generate(root, j == null ? null : j.home(), json);
             if (failed != null) {
                 Log.info("generating sources failed: " + failed);
                 rpc.notify("window/showMessage", J.obj("type", 2, "message", "Some sources could not be generated: " + failed.lines().filter(l -> l.startsWith("Failed to execute")).findFirst().orElse(failed.lines().findFirst().orElse(""))));
@@ -294,6 +305,7 @@ public final class Main {
 
     /** Language level from the root pom's text; only decides which JDK runs the first import. */
     private int guess() {
+        if (isGradle()) return 21; // adjusted to what the Gradle version runs on
         try {
             Matcher m = Pattern.compile("<(?:maven\\.compiler\\.(?:release|source|target)|java\\.version|release|jdk\\.version)>\\s*(?:1\\.)?(\\d+)").matcher(Files.readString(root.resolve("pom.xml")));
             int v = 0;
@@ -305,10 +317,12 @@ public final class Main {
 
     private JsonObject describe() {
         Project p = engine.project;
-        return J.obj("root", root.toString(), "maven", p.maven, "error", importError, "mvn", maven.base(root), "mavenVersion", p.json.get("mavenVersion"),
-                "mvnHome", builder.jdk == null ? null : maven.jdk(builder.jdk.home(), J.str(p.json, "mavenVersion")).toString(), "jdk", builder.jdk == null ? null : J.obj("home", builder.jdk.home().toString(), "version", builder.jdk.full()),
+        boolean g = "gradle".equals(p.tool) || !p.maven && isGradle();
+        return J.obj("root", root.toString(), "maven", p.maven, "tool", g ? "gradle" : "maven", "error", importError, "mvn", g ? gradle.base(root) : maven.base(root),
+                "mavenVersion", p.json.get(g ? "gradleVersion" : "mavenVersion"),
+                "mvnHome", builder.jdk == null ? null : String.valueOf(g ? gradle.jdk(root, builder.jdk.home()) : maven.jdk(builder.jdk.home(), J.str(p.json, "mavenVersion"))), "jdk", builder.jdk == null ? null : J.obj("home", builder.jdk.home().toString(), "version", builder.jdk.full()),
                 "profiles", p.json.get("profiles"), "activeProfiles", p.json.get("activeProfiles"),
-                "modules", J.arr(p.modules, m -> J.obj("id", m.ga(), "artifactId", m.artifactId, "version", m.version, "name", J.str(m.json, "name"), "packaging", m.packaging, "dir", m.dir.toString(), "pom", m.pom.toString(), "level", m.level(),
+                "modules", J.arr(p.modules, m -> J.obj("id", m.ga(), "artifactId", m.artifactId, "version", m.version, "name", J.str(m.json, "name"), "packaging", m.packaging, "dir", m.dir.toString(), "pom", m.pom.toString(), "level", m.level(), "path", m.json.get("path"), "tasks", m.json.get("tasks"),
                         "plugins", m.json.get("plugins"), "tree", m.json.get("tree"), "problems", m.json.get("problems"))));
     }
 
@@ -316,7 +330,7 @@ public final class Main {
     private void rescan() {
         if (engine == null || !ready) return;
         if (engine.rescan()) touch();
-        if (engine.project.maven && J.bool(settings, "autoImport", true) && !importing && importError == null && maven.cached(root, false) == null) load(false);
+        if (engine.project.maven && J.bool(settings, "autoImport", true) && !importing && importError == null && cached(false) == null) load(false);
     }
 
     // ---- background requests
@@ -546,8 +560,10 @@ public final class Main {
         maven = new Maven(dist, cache);
         maven.command = J.str(settings, "mvn");
         maven.profiles = J.strs(settings, "profiles");
+        gradle = new Gradle(cache);
+        gradle.command = J.str(settings, "gradle");
         builder = new Builder(engine, dist);
-        runs = new Runs(engine, builder, maven, rpc::notify);
+        runs = new Runs(engine, builder, maven, gradle, rpc::notify);
         engine.project = Project.plain(root);
         engine.library.missingSources = (s, d) -> {
             if (J.bool(settings, "downloadSources", true) && fetched.add(gav(d))) download(d, false);
@@ -573,7 +589,10 @@ public final class Main {
     private void download(Project.Dep d, boolean asked) {
         Thread.startVirtualThread(() -> {
             boolean ok;
-            try (Progress g = new Progress("Downloading sources of " + d.artifactId())) { ok = maven.fetch(root, builder.jdk == null ? null : builder.jdk.home(), gav(d) + ":jar:sources"); }
+            try (Progress g = new Progress("Downloading sources of " + d.artifactId())) { 
+                Path jdk = builder.jdk == null ? null : builder.jdk.home();
+                ok = "gradle".equals(engine.project.tool) ? !gradle.fetch(root, jdk, engine.project.json, gav(d) + ":sources").isEmpty() : maven.fetch(root, jdk, gav(d) + ":jar:sources");
+            }
             rpc.notify("cafebabe/sources", J.obj("artifact", d.artifactId() + " " + d.version(), "dir", engine.library.decompiled(d).toString(), "ok", ok, "asked", asked));
         });
     }

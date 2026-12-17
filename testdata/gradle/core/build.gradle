@@ -1,0 +1,28 @@
+plugins {
+    id 'java-library'
+    id 'groovy'
+}
+
+java { sourceCompatibility = JavaVersion.VERSION_17 }
+
+def generated = layout.buildDirectory.dir('generated/sources/version')
+def generateVersion = tasks.register('generateVersion') {
+    outputs.dir(generated)
+    doLast {
+        def f = generated.get().file('g/core/gen/Version.java').asFile
+        f.parentFile.mkdirs()
+        f.text = 'package g.core.gen;\n\npublic final class Version {\n    public static final String NUMBER = "1.0";\n}\n'
+    }
+}
+sourceSets.main.java.srcDir(generateVersion)
+
+dependencies {
+    api 'org.apache.commons:commons-lang3:3.14.0'
+    testImplementation 'org.apache.groovy:groovy:4.0.24'
+    testImplementation 'org.spockframework:spock-core:2.3-groovy-4.0'
+}
+
+test {
+    useJUnitPlatform()
+    systemProperty 'greeting', 'Hello'
+}

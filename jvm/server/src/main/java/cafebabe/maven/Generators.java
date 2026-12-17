@@ -64,8 +64,8 @@ public final class Generators {
 
     /** Whether an annotation processor writes code for the module that does not exist yet. */
     public static boolean unprocessed(Module m) {
-        if (m.mainRoots.stream().noneMatch(Files::isDirectory) || "none".equals(J.str(m.compiler(), "proc"))) return false;
-        if (Files.isDirectory(m.target.resolve("generated-sources/annotations"))) return false;
+        Path out = m.main.annotations();
+        if (m.mainRoots.stream().noneMatch(r -> Files.isDirectory(r) && !r.equals(out)) || out == null || Files.isDirectory(out)) return false;
         List<String> path = J.strs(m.compiler(), "processorPath");
         return path.isEmpty() ? m.main.jars().stream().anyMatch(Generators::processor) : path.stream().anyMatch(p -> processor(Path.of(p)));
     }

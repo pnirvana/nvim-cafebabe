@@ -1,4 +1,4 @@
---- cafebabe: Java, Groovy, Spock and Maven support.
+--- cafebabe: Java, Groovy, Spock, Maven and Gradle support.
 local M = {}
 
 local function has_kind(kind) return function() vim.lsp.buf.code_action({ context = { only = { kind }, diagnostics = {} } }) end end
@@ -26,7 +26,7 @@ M.commands = {
   stop = { function()
     require("cafebabe.test").stop()
     for _, t in ipairs({ "run", "maven" }) do require("cafebabe.ui").stop_terminal(t) end
-  end, "Stop running tests, program and Maven" },
+  end, "Stop running tests, program and Maven or Gradle" },
   test = { function(a) (TESTS[a[1] or "nearest"] or T.nearest)() end, "Run tests: nearest, file, package, all, last, failed", vim.tbl_keys(TESTS) },
   ["debug-test"] = { function(a) debug_(TESTS[a[1] or "nearest"] or T.nearest)() end, "Debug tests", vim.tbl_keys(TESTS) },
   tests = { function() T.toggle() end, "Toggle the test window" },
@@ -40,14 +40,15 @@ M.commands = {
   watch = { function() T.toggle_watch() end, "Run the last test on every save" },
   ["goto-test"] = { function() T.alternate() end, "Switch between class and test" },
   ["create-test"] = { function() T.create() end, "Create a test for this class" },
-  maven = { function() V.toggle() end, "Toggle the Maven window" },
+  maven = { function() V.toggle() end, "Toggle the Maven or Gradle window" },
   dependency = { function(a) V.find(a and a[1]) end, "Find a dependency of the project, also a transitive one" },
   mvn = { function(a) if #a == 0 then V.last() else V.run(a) end end, "Run Maven goals", PHASES },
+  gradle = { function(a) if #a == 0 then V.last() else V.run(a) end end, "Run Gradle tasks", { "clean", "classes", "test", "check", "assemble", "build", "bootRun", "run", "dependencies" } },
   ["add-dependency"] = { function(a) V.add_dependency(a[1] and table.concat(a, " ")) end, "Search Maven Central and add a dependency" },
   endpoints = { function() require("cafebabe.spring").endpoints() end, "Pick a Spring HTTP endpoint" },
   beans = { function() require("cafebabe.spring").beans() end, "Pick a Spring bean" },
-  reload = { function() require("cafebabe.server").request("cafebabe/reload", vim.empty_dict()) end, "Import the Maven project again" },
-  ["generate-sources"] = { function() require("cafebabe.server").request("cafebabe/generateSources", vim.empty_dict()) end, "Run the code generators of the pom" },
+  reload = { function() require("cafebabe.server").request("cafebabe/reload", vim.empty_dict()) end, "Import the Maven or Gradle project again" },
+  ["generate-sources"] = { function() require("cafebabe.server").request("cafebabe/generateSources", vim.empty_dict()) end, "Run the code generators of the pom or build script" },
   ["call-hierarchy"] = { function() require("cafebabe.hierarchy").calls() end, "Show who calls this method and what it calls, as a tree" },
   ["type-hierarchy"] = { function() require("cafebabe.hierarchy").types() end, "Show the subtypes and supertypes of this class, as a tree" },
   class = { function(a) require("cafebabe.classes").find(a and a[1]) end, "Find a class, also in dependencies and the JDK" },
@@ -90,7 +91,7 @@ local function keymaps(buf)
   map("<leader>jo", organize, "Organize Imports")
   map("<leader>jg", has_kind("source.generate"), "Generate Code")
   map("<leader>ji", has_kind("source.implement"), "Implement Methods")
-  map("<leader>jm", function() V.toggle() end, "Maven Window")
+  map("<leader>jm", function() V.toggle() end, "Maven/Gradle Window")
   map("<leader>jD", function() V.find() end, "Find Dependency")
   map("<leader>je", M.commands.endpoints[1], "Spring Endpoints")
   map("<leader>jf", M.commands.class[1], "Find Class")
@@ -107,7 +108,7 @@ local function keymaps(buf)
   end
   map("<leader>jy", M.commands["copy-reference"][1], "Copy Reference")
   map("<leader>jG", M.commands["generate-sources"][1], "Generate Sources")
-  map("<leader>jR", M.commands.reload[1], "Reload Maven Project")
+  map("<leader>jR", M.commands.reload[1], "Reload Project")
   map("<leader>jx", has_kind("refactor"), "Refactor", { "n", "x" })
   for key, what in pairs({ v = "variable", c = "constant", m = "method" }) do
     map("<leader>j" .. key, function()
@@ -182,6 +183,13 @@ function M.setup(opts)
       require("cafebabe.test").saved()
     end,
   })
+  -- Gradle build scripts have no client of their own: tell the server they changed.
+  on("BufWritePost", {
+    pattern = { "*.gradle", "*.gradle.kts", "gradle.properties", "libs.versions.toml" },
+    callback = function()
+      for _, c in ipairs(vim.lsp.get_clients({ name = "cafebabe" })) do c:notify("cafebabe/rescan", vim.empty_dict()) end
+    end,
+  })
   -- Files may have changed outside the editor: git, code generators, another terminal.
   on({ "FocusGained", "TermLeave" }, { callback = function()
     for _, c in ipairs(vim.lsp.get_clients({ name = "cafebabe" })) do c:notify("cafebabe/rescan", vim.empty_dict()) end
@@ -193,7 +201,7 @@ function M.setup(opts)
     if not c then return ui.notify("Unknown command: " .. tostring(name), vim.log.levels.ERROR) end
     c[1](vim.list_slice(a.fargs, 2))
   end, {
-    nargs = "+", desc = "Java, Groovy, Spock and Maven tools",
+    nargs = "+", desc = "Java, Groovy, Spock, Maven and Gradle tools",
     complete = function(lead, line)
       local sub = line:match("^%s*%S+%s+(%S+)%s")
       local items = sub and (M.commands[sub] or {})[3] or not sub and vim.tbl_keys(M.commands) or {}

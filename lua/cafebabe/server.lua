@@ -87,7 +87,27 @@ function M.command()
   })
 end
 
---- Topmost Maven project that contains `path` as a module, else the repository or directory.
+local GRADLE = { "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts" }
+
+--- Root of the Gradle build containing `dir`: the nearest folder with a settings file, else the topmost one with a
+--- build file, within the repository.
+local function gradle_root(dir)
+  local top
+  for d in vim.iter({ { dir }, vim.iter(vim.fs.parents(dir .. "/x")):totable() }):flatten() do
+    if vim.uv.fs_stat(d .. "/settings.gradle") or vim.uv.fs_stat(d .. "/settings.gradle.kts") then return d end
+    if vim.uv.fs_stat(d .. "/build.gradle") or vim.uv.fs_stat(d .. "/build.gradle.kts") then top = d end
+    if vim.uv.fs_stat(d .. "/.git") then break end
+  end
+  return top
+end
+
+--- Whether a file belongs to the build setup of a Gradle build rather than to its code.
+function M.is_gradle_file(path)
+  local name = vim.fs.basename(path)
+  return name:match("%.gradle$") ~= nil or name:match("%.gradle%.kts$") ~= nil or name == "gradle.properties" or name == "libs.versions.toml"
+end
+
+--- Topmost Maven project that contains `path` as a module, else the Gradle build, else the repository or directory.
 function M.root(path)
   local dir = vim.fs.dirname(path)
   local best
@@ -106,7 +126,7 @@ function M.root(path)
     end
     if vim.uv.fs_stat(d .. "/.git") then break end
   end
-  return best or vim.fs.root(path, { ".git" }) or dir
+  return best or gradle_root(dir) or vim.fs.root(path, { ".git" }) or dir
 end
 
 --- application.yml, bootstrap-dev.properties and the like, inside a Maven project.
@@ -114,7 +134,7 @@ function M.is_spring_config(path)
   local name = vim.fs.basename(path)
   if not (name:match("%.ya?ml$") or name:match("%.properties$")) then return false end
   local stem = name:gsub("%.%w+$", "")
-  return (stem:match("^application%-?") or stem:match("^bootstrap%-?")) ~= nil and (stem == "application" or stem == "bootstrap" or stem:match("^%a+%-") ~= nil) and vim.fs.root(path, "pom.xml") ~= nil
+  return (stem:match("^application%-?") or stem:match("^bootstrap%-?")) ~= nil and (stem == "application" or stem == "bootstrap" or stem:match("^%a+%-") ~= nil) and vim.fs.root(path, vim.list_extend({ "pom.xml" }, GRADLE)) ~= nil
 end
 
 function M.is_library(path) return vim.startswith(path, M.cache .. "/library/") end
@@ -145,6 +165,7 @@ function M.enable()
       local path = vim.api.nvim_buf_get_name(buf)
       if path == "" or path:match("^%a[%w+.-]*://") or vim.bo[buf].buftype ~= "" then return end
       if vim.bo[buf].filetype == "xml" and vim.fs.basename(path) ~= "pom.xml" then return end
+      if M.is_gradle_file(path) then return end -- build scripts are not project code
       if (vim.bo[buf].filetype == "yaml" or vim.bo[buf].filetype == "jproperties") and not M.is_spring_config(path) then return end
       if not M.built() then
         return vim.notify_once("cafebabe's server is not built yet: run :Lazy build nvim-cafebabe", vim.log.levels.ERROR)
@@ -163,6 +184,7 @@ function M.enable()
       cache = M.cache,
       jdk = o.jdk and vim.fs.normalize(o.jdk) or nil,
       mvn = o.maven.command,
+      gradle = o.gradle.command,
       profiles = o.maven.profiles,
       autoImport = o.maven.auto_import,
       generateSources = o.maven.generate_sources,

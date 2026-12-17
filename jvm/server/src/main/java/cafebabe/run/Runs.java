@@ -4,6 +4,7 @@ import cafebabe.*;
 import cafebabe.Project.Module;
 import cafebabe.Project.Scope;
 import cafebabe.Rpc.RpcError;
+import cafebabe.gradle.Gradle;
 import cafebabe.maven.*;
 
 import com.google.gson.*;
@@ -24,11 +25,13 @@ public final class Runs {
     private final Engine engine;
     private final Builder builder;
     private final Maven maven;
+    private final Gradle gradle;
     private final BiConsumer<String, JsonObject> notify;
     private final Map<Integer, Process> running = new ConcurrentHashMap<>();
     private final AtomicInteger ids = new AtomicInteger();
 
-    public Runs(Engine e, Builder b, Maven m, BiConsumer<String, JsonObject> notify) {
+    public Runs(Engine e, Builder b, Maven m, Gradle g, BiConsumer<String, JsonObject> notify) {
+        gradle = g;
         engine = e;
         builder = b;
         maven = m;
@@ -101,6 +104,12 @@ public final class Runs {
     }
 
     private Path artifact(String g, String a, String v) {
+        if ("gradle".equals(engine.project.tool)) {
+            notify.accept("cafebabe/status", J.obj("text", "Downloading " + a + " " + v));
+            for (Path p : gradle.fetch(engine.project.root, builder.jdk.home(), engine.project.json, g + ":" + a + ":" + v))
+                if (p.getFileName().toString().equals(a + "-" + v + ".jar")) return p;
+            throw new RpcError(-32803, "Could not download " + g + ":" + a + ":" + v + ", which is needed to run tests");
+        }
         Path jar = engine.project.localRepository().resolve(g.replace('.', '/')).resolve(a).resolve(v).resolve(a + "-" + v + ".jar");
         if (!Files.exists(jar)) {
             notify.accept("cafebabe/status", J.obj("text", "Downloading " + a + " " + v));
