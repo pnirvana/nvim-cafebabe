@@ -8,7 +8,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.stream.Stream;
 
-/** The imported Maven reactor (or a synthetic single module for loose files). */
+/** The imported Maven reactor or Gradle build, or a single module made up for a project without either. */
 public final class Project {
     public record Dep(String groupId, String artifactId, String version, String classifier, String scope, Path file, boolean reactor) {
         public boolean onCompile() { return !"test".equals(scope) && !"runtime".equals(scope); }
@@ -193,28 +193,10 @@ public final class Project {
         }
     }
 
-    /** Used for loose files, and until (or if) the Maven import fails. */
-    public static Project plain(Path root) {
-        Project p = new Project();
-        p.root = root;
-        Module m = new Module();
-        m.artifactId = root.getFileName() == null ? "project" : root.getFileName().toString();
-        m.dir = root;
-        m.pom = root.resolve("pom.xml");
-        m.target = root.resolve("target");
-        m.classes = m.target.resolve("classes");
-        m.testClasses = m.target.resolve("test-classes");
-        boolean std = false;
-        for (String l : new String[] {"java", "groovy"}) {
-            if (Files.isDirectory(root.resolve("src/main/" + l))) { m.mainRoots.add(root.resolve("src/main/" + l)); std = true; }
-            if (Files.isDirectory(root.resolve("src/test/" + l))) { m.testRoots.add(root.resolve("src/test/" + l)); std = true; }
-        }
-        if (!std && Files.isDirectory(root.resolve("src"))) m.mainRoots.add(root.resolve("src"));
-        p.add(m);
-        return p;
-    }
+    /** Used without a build tool, and until (or if) the import fails. */
+    public static Project plain(Path root) { return Plain.load(root); }
 
-    private void add(Module m) {
+    void add(Module m) {
         m.main.project = m.test.project = this;
         modules.add(m);
         byGa.put(m.ga(), m);

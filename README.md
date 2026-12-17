@@ -83,6 +83,11 @@ trust.
   Gradle itself, with an init script that reads each project's source sets, resolved classpaths, compiler settings
   and `test` task. Saving a build script imports again. The same window lists each project's tasks and its
   dependency tree; `:Cafebabe gradle <tasks>` runs tasks, and dependencies from Maven Central go into `build.gradle`.
+- **Without a build tool**: the project folder is the one with Eclipse's `.classpath` (also written by VS Code) or
+  IntelliJ's `.iml`, whose source folders, libraries and language level are used; otherwise it follows from the
+  file's package, e.g. `hello` for `hello/src/com/acme/Main.java`. Then `src` (or `src/main/java`) holds the code,
+  `test` or `tests` the tests, and every jar in `lib` or `libs` is a library. Classes go to `out/production` and
+  `out/test` (Eclipse: its output folder). New jars are noticed when Neovim gets the focus back.
 
 ## Other editors
 
@@ -222,6 +227,7 @@ nvim --clean --headless -l tests/hierarchy.lua          # the call and type hier
 nvim --clean --headless -l tests/standalone.lua         # the server alone, through bin/cafebabe-lsp
 nvim --clean --headless -l tests/maven.lua mvnw 3.9.12   # one Maven version; options are listed in the file
 nvim --clean --headless -l tests/gradle.lua             # a Gradle build: import, generators, tests, tasks
+nvim --clean --headless -l tests/plain.lua              # projects without Maven or Gradle
 nvim --clean --headless -l tests/library.lua            # dependencies: sources, decompiled code, references
 nvim --clean --headless -l tests/indent.lua             # typing Spock code with indented labels
 ```

@@ -51,6 +51,7 @@ public final class Main {
     private boolean ready;
     private volatile boolean importing;
     private volatile String importError;
+    private volatile String plainSignature;
     private final Set<String> fetched = ConcurrentHashMap.newKeySet();
 
     private Main(InputStream in, OutputStream out) { rpc = new Rpc(in, out); }
@@ -229,7 +230,8 @@ public final class Main {
 
     private void load(boolean force, boolean generate) {
         if (!Files.exists(root.resolve("pom.xml")) && !isGradle()) {
-            if (!ready) on("project", () -> use(Project.plain(root)));
+            plainSignature = Plain.signature(root);
+            on("project", () -> use(Project.plain(root)));
             return;
         }
         JsonObject c = force ? null : cached(false);
@@ -318,11 +320,12 @@ public final class Main {
     private JsonObject describe() {
         Project p = engine.project;
         boolean g = "gradle".equals(p.tool) || !p.maven && isGradle();
-        return J.obj("root", root.toString(), "maven", p.maven, "tool", g ? "gradle" : "maven", "error", importError, "mvn", g ? gradle.base(root) : maven.base(root),
+        return J.obj("root", root.toString(), "maven", p.maven, "tool", g ? "gradle" : p.maven || Files.exists(root.resolve("pom.xml")) ? "maven" : "plain", "error", importError, "mvn", g ? gradle.base(root) : maven.base(root),
                 "mavenVersion", p.json.get(g ? "gradleVersion" : "mavenVersion"),
                 "mvnHome", builder.jdk == null ? null : String.valueOf(g ? gradle.jdk(root, builder.jdk.home()) : maven.jdk(builder.jdk.home(), J.str(p.json, "mavenVersion"))), "jdk", builder.jdk == null ? null : J.obj("home", builder.jdk.home().toString(), "version", builder.jdk.full()),
                 "profiles", p.json.get("profiles"), "activeProfiles", p.json.get("activeProfiles"),
                 "modules", J.arr(p.modules, m -> J.obj("id", m.ga(), "artifactId", m.artifactId, "version", m.version, "name", J.str(m.json, "name"), "packaging", m.packaging, "dir", m.dir.toString(), "pom", m.pom.toString(), "level", m.level(), "path", m.json.get("path"), "tasks", m.json.get("tasks"),
+                        "sources", J.arr(m.mainRoots, x -> new JsonPrimitive(x.toString())), "testSources", J.arr(m.testRoots, x -> new JsonPrimitive(x.toString())), "jars", m.main.jars().size(),
                         "plugins", m.json.get("plugins"), "tree", m.json.get("tree"), "problems", m.json.get("problems"))));
     }
 
@@ -331,6 +334,13 @@ public final class Main {
         if (engine == null || !ready) return;
         if (engine.rescan()) touch();
         if (engine.project.maven && J.bool(settings, "autoImport", true) && !importing && importError == null && cached(false) == null) load(false);
+        if (engine.project.maven || importing) return;
+        if (Files.exists(root.resolve("pom.xml")) || isGradle()) {
+            if (J.bool(settings, "autoImport", true) && importError == null) load(false); // a build was set up meanwhile
+        } else if (!Plain.signature(root).equals(plainSignature)) {
+            plainSignature = Plain.signature(root);
+            use(Project.plain(root)); // jars or IDE settings changed
+        }
     }
 
     // ---- background requests
@@ -566,7 +576,7 @@ public final class Main {
         runs = new Runs(engine, builder, maven, gradle, rpc::notify);
         engine.project = Project.plain(root);
         engine.library.missingSources = (s, d) -> {
-            if (J.bool(settings, "downloadSources", true) && fetched.add(gav(d))) download(d, false);
+            if (J.bool(settings, "downloadSources", true) && !d.groupId().isEmpty() && fetched.add(gav(d))) download(d, false);
         };
         Log.info("cafebabe for " + root + " on Java " + Runtime.version());
         return J.obj("serverInfo", J.obj("name", "cafebabe", "version", "0.1.0"), "capabilities", J.obj(

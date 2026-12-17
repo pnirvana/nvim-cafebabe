@@ -23,7 +23,9 @@ itself. `dist/` has to stay together: the server also uses `runner.jar`, `maven-
 ## Project and settings
 
 The workspace is the `rootUri` of `initialize`: the folder with the topmost `pom.xml`, else the folder with
-`settings.gradle(.kts)` (or the topmost `build.gradle(.kts)`), or any folder for loose files. After `initialized` the
+`settings.gradle(.kts)` (or the topmost `build.gradle(.kts)`), else the project folder of a project without either: the
+one with an Eclipse `.classpath` or IntelliJ `.iml`, or the folder above the source folder (`src`, `test`) that the
+file's package implies. After `initialized` the
 server imports the project with the project's own Maven or Gradle (`mvnw` or `gradlew` when there is one); a `pom.xml`
 wins over Gradle files in the same folder. Gradle runs with an init script that adds the tasks `cafebabeModel` and
 `cafebabeFetch`; the build itself is not changed. Build scripts are not analysed: send no `didOpen` for them, but
@@ -73,7 +75,7 @@ Everything a Java IDE does beyond editing goes through these messages. The Neovi
 
 | Method | Params | |
 |---|---|---|
-| `cafebabe/project` | `{ root, maven, tool, error, mvn, mavenVersion, jdk: { home, version }, profiles, activeProfiles, modules: [{ id, artifactId, version, name, packaging, dir, pom, level, plugins, tree, problems, path, tasks }] }` | after each import; `maven` is true once any build was imported, `tool` is `"maven"` or `"gradle"`. For Gradle `mvn` is the Gradle command, `mavenVersion` Gradle's version, `pom` the build script, `path` the project path (`:app`), `tasks` its task names, and a project without Java has packaging `pom`. `tree` is the dependency tree with `children`, `scope` and `omitted` (the version the build took instead) |
+| `cafebabe/project` | `{ root, maven, tool, error, mvn, mavenVersion, jdk: { home, version }, profiles, activeProfiles, modules: [{ id, artifactId, version, name, packaging, dir, pom, level, plugins, tree, problems, path, tasks }] }` | after each import; `maven` is true once any build was imported, `tool` is `"maven"`, `"gradle"` or `"plain"` (no build tool; the server then reads `.classpath`, `.iml` or the folders `src`, `test`, `lib` and notices changes on `cafebabe/rescan`). For Gradle `mvn` is the Gradle command, `mavenVersion` Gradle's version, `pom` the build script, `path` the project path (`:app`), `tasks` its task names, and a project without Java has packaging `pom`. `tree` is the dependency tree with `children`, `scope` and `omitted` (the version the build took instead) |
 | `cafebabe/test` | `{ run, event, ... }` | a test run reports, see below |
 | `cafebabe/status` | `{ text }` | what a running build or download is doing |
 | `cafebabe/sources` | `{ artifact, dir, ok, asked }` | sources of a library were downloaded (`ok`) or not; files below `dir` were decompiled and can be swapped for them |

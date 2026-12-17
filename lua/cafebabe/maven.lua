@@ -38,7 +38,7 @@ function M.run(goals, opts)
   opts = opts or {}
   local p = project()
   if not p then return ui.notify("No Maven or Gradle project is loaded", vim.log.levels.WARN) end
-  if not p.maven and not gradle(p) and not vim.uv.fs_stat(p.root .. "/pom.xml") then return ui.notify("This project has no pom.xml", vim.log.levels.WARN) end
+  if not p.maven and not gradle(p) and not vim.uv.fs_stat(p.root .. "/pom.xml") then return ui.notify("This project has no Maven or Gradle build", vim.log.levels.WARN) end
   vim.cmd("silent! wall")
   last = { goals, opts }
   local cmd = vim.deepcopy(p.mvn)
@@ -368,6 +368,7 @@ function M.toggle()
   if w then return vim.api.nvim_win_close(w, true) end
   state.source = vim.api.nvim_get_current_buf()
   if not project() then return ui.notify("No Maven or Gradle project is loaded yet", vim.log.levels.WARN) end
+  if project().tool == "plain" then return ui.notify("This project has no Maven or Gradle build", vim.log.levels.WARN) end
   if not state.buf or not vim.api.nvim_buf_is_valid(state.buf) then
     state.buf = ui.scratch("cafebabe-maven")
     ui.keymaps(state.buf, {

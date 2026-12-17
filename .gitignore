@@ -4,3 +4,8 @@ target/
 /testdata/**/target/
 /testdata/**/build/
 /testdata/**/.gradle/
+/testdata/plain/*/out/
+/testdata/plain/*/bin/
+/testdata/plain/*/lib/
+/testdata/plain/*/jars/
+/testdata/plain/*/third-party/

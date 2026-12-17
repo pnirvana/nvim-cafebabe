@@ -107,6 +107,36 @@ function M.is_gradle_file(path)
   return name:match("%.gradle$") ~= nil or name:match("%.gradle%.kts$") ~= nil or name == "gradle.properties" or name == "libs.versions.toml"
 end
 
+--- Root of a project without a build tool: the nearest folder with Eclipse or IntelliJ project files, else the folder
+--- above the file's source folder, which follows from its package.
+local function plain_root(path, dir)
+  for d in vim.iter({ { dir }, vim.iter(vim.fs.parents(dir .. "/x")):totable() }):flatten() do
+    if vim.uv.fs_stat(d .. "/.classpath") or vim.uv.fs_stat(d .. "/.idea") or #vim.fn.glob(vim.fn.fnameescape(d) .. "/*.iml", true, true) > 0 then return d end
+    if vim.uv.fs_stat(d .. "/.git") then break end
+  end
+  local lines = vim.fn.filereadable(path) == 1 and vim.fn.readfile(path, "", 60) or {}
+  local buf = vim.fn.bufnr(path)
+  if buf > 0 and vim.api.nvim_buf_is_loaded(buf) then lines = vim.api.nvim_buf_get_lines(buf, 0, 60, false) end
+  local pkg
+  for _, l in ipairs(lines) do
+    pkg = l:match("^%s*package%s+([%w_.]+)")
+    if pkg then break end
+  end
+  local src = dir
+  if pkg then
+    local parts = vim.split(pkg, ".", { plain = true })
+    for i = #parts, 1, -1 do
+      if vim.fs.basename(src) ~= parts[i] then return nil end -- not where the package says
+      src = vim.fs.dirname(src)
+    end
+  end
+  local name, up = vim.fs.basename(src), vim.fs.dirname(src)
+  -- src/main/java, src/test/groovy
+  if (name == "java" or name == "groovy") and vim.fs.basename(vim.fs.dirname(up)) == "src" then return vim.fs.dirname(vim.fs.dirname(up)) end
+  if vim.tbl_contains({ "src", "test", "tests", "source", "sources" }, name) then return up end
+  return src
+end
+
 --- Topmost Maven project that contains `path` as a module, else the Gradle build, else the repository or directory.
 function M.root(path)
   local dir = vim.fs.dirname(path)
@@ -126,7 +156,14 @@ function M.root(path)
     end
     if vim.uv.fs_stat(d .. "/.git") then break end
   end
-  return best or gradle_root(dir) or vim.fs.root(path, { ".git" }) or dir
+  if best then return best end
+  local gradle = gradle_root(dir)
+  if gradle then return gradle end
+  local repo = vim.fs.root(path, { ".git" })
+  local plain = (path:match("%.java$") or path:match("%.groovy$")) and plain_root(path, dir)
+  -- A project in a subfolder of the repository, or one without a repository.
+  if plain and (not repo or plain ~= repo and vim.startswith(plain, repo .. "/")) then return plain end
+  return repo or plain or dir
 end
 
 --- application.yml, bootstrap-dev.properties and the like, inside a Maven project.

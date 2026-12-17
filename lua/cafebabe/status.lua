@@ -89,7 +89,7 @@ function M.show()
   local lines = { (s.text:gsub("^%l", string.upper)) }
   if s.hint then lines[#lines + 1] = s.hint end
   if c then lines[#lines + 1] = "Root: " .. vim.fn.fnamemodify(c.config.root_dir, ":~") end
-  if p then lines[#lines + 1] = ("%s, %d module%s%s"):format(p.maven and (p.tool == "gradle" and "Gradle " or "Maven ") .. (type(p.mavenVersion) == "string" and p.mavenVersion or "") or "No Maven or Gradle project", #p.modules, #p.modules == 1 and "" or "s", type(p.jdk) == "table" and ", JDK " .. p.jdk.version or "") end
+  if p then lines[#lines + 1] = ("%s, %d module%s%s"):format(p.maven and (p.tool == "gradle" and "Gradle " or "Maven ") .. (type(p.mavenVersion) == "string" and p.mavenVersion or "") or p.tool == "plain" and ("No build tool, %d jars"):format(p.modules[1] and p.modules[1].jars or 0) or "Not imported yet", #p.modules, #p.modules == 1 and "" or "s", type(p.jdk) == "table" and ", JDK " .. p.jdk.version or "") end
   require("cafebabe.ui").notify(table.concat(lines, "\n"), s.state == "error" and vim.log.levels.ERROR or s.state == "off" and vim.log.levels.WARN or vim.log.levels.INFO)
 end
 
