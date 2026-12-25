@@ -205,6 +205,28 @@ vim.cmd([[silent! %s/\[title: /[title: /]])
 require("cafebabe.test").file()
 check("Spring spec runs", wait(function() return done end, 120000), notes)
 check("renamed code still passes", done and done.failed <= 1 and done.passed >= 2, done)
+local function classes(query, all)
+  local r = server.client():request_sync("cafebabe/classes", { query = query, uri = vim.uri_from_bufnr(0), all = all }, 60000, 0)
+  return r and r.result or {}
+end
+local function names(list, n)
+  local out = {}
+  for i = 1, math.min(n, #list) do out[i] = list[i].name end
+  return out
+end
+local found = classes("controller", false)
+check("class search stays in the project", #found == 1 and found[1].name == "ProductController" and found[1].project, found)
+found = classes("controller", true)
+local rank
+for i, x in ipairs(found) do if x.name == "ProductController" then rank = rank or i end end
+-- Only classes named exactly "Controller" may come first.
+check("project classes come before library ones", rank and vim.iter({ unpack(found, 1, rank - 1) }):all(function(x) return x.name:match("[^.]+$") == "Controller" end), names(found, 8))
+check("camel humps find project classes", classes("ProdCon", false)[1].name == "ProductController")
+found = classes("ResponseEntity", false)
+check("libraries are searched when the project has no match", found[1] and found[1].name == "ResponseEntity" and found[1].project == false, names(found, 5))
+local demoted = vim.iter(found):find(function(x) return x.internal end)
+check("non-public library classes come last", demoted and found[#found].internal, names(found, 5))
+
 server.restart()
 check("restart is no crash", wait(function() return status.get().state == "ready" end, 20000), status.get())
 for _, p in ipairs(vim.api.nvim_get_proc_children(vim.fn.getpid())) do vim.uv.kill(p, "sigkill") end

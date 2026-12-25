@@ -40,8 +40,10 @@ trust.
   and decompiled classes), implementations, references, hover, signature help, rename (including Groovy properties
   and their Java accessors), file renames and moves, call and type hierarchy, semantic highlighting, inlay hints,
   formatting (Eclipse profiles for Java; aligned data tables for Spock).
-- **Class search** (`<leader>jf`): every class in the project, its dependencies and the JDK, by parts of the name
-  (`ResTemp`) or package (`util.Map.Entry`). Library classes open as source or decompiled.
+- **Class search** (`<leader>jf`): project classes by parts of the name (`controller` finds `OrderController`, `ResTemp`
+  finds `RestTemplate`) or package (`util.Map.Entry`), nearest module first. `<a-l>` in the picker adds dependencies and
+  the JDK, and they are searched anyway when nothing in the project matches. Your classes still come first, after exact
+  name matches; internal and non-public library classes come last. Library classes open as source or decompiled.
 - **Spock**: typed data variables, block labels, mocks and interactions, feature names everywhere.
 - **Lombok**: understood everywhere, Groovy included. Getters, setters, `with` methods, builders and `@Singular`
   adders lead to their field and are renamed with it. `lombok.config` is respected. The members Lombok generates appear in the
@@ -113,7 +115,7 @@ format and debug keys work as usual.
 | `<leader>je` | Spring endpoints | `<leader>jn` | Spring beans |
 | `<leader>jc` / `jC` | call hierarchy / class hierarchy | `gai` / `gao` | callers / calls in a picker (LazyVim) |
 | `<leader>jD` | find dependency, also transitive | `<leader>jG` | generate sources |
-| `<leader>jf` | find class, also in dependencies | visual `<leader>jv` `jc` `jm` | extract variable, constant, method |
+| `<leader>jf` | find class (`<a-l>`: also in dependencies) | visual `<leader>jv` `jc` `jm` | extract variable, constant, method |
 
 In the Maven/Gradle window `/` searches all dependencies, folded or not, and unfolds the tree to the one you pick; `n` and
 `N` then go to the other places that need it. Grey entries are the ones Maven takes from another place in the tree,

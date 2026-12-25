@@ -53,6 +53,73 @@ public final class Library {
         });
     }
 
+    private final Map<Path, Map<String, Boolean>> visibility = new ConcurrentHashMap<>();
+
+    /** Which of these classes of a jar are not public; each class file is read once, up to its access flags. */
+    public Set<String> hidden(Path jar, Collection<String> names) {
+        Map<String, Boolean> known = visibility.computeIfAbsent(jar, j -> new ConcurrentHashMap<>());
+        List<String> unknown = new ArrayList<>();
+        for (String n : names) if (!known.containsKey(n)) unknown.add(n);
+        if (!unknown.isEmpty()) {
+            try (ZipFile z = new ZipFile(jar.toFile())) {
+                for (String n : unknown) {
+                    ZipEntry x = z.getEntry(n.replace('.', '/') + ".class");
+                    boolean pub = true;
+                    if (x != null) try (DataInputStream in = new DataInputStream(new BufferedInputStream(z.getInputStream(x)))) {
+                        pub = isPublic(in);
+                    } catch (IOException | RuntimeException ignored) { }
+                    known.put(n, pub);
+                }
+            } catch (IOException e) {
+                for (String n : unknown) known.put(n, true);
+            }
+        }
+        Set<String> out = new HashSet<>();
+        for (String n : names) if (!known.getOrDefault(n, true)) out.add(n);
+        return out;
+    }
+
+    /** Which of these JDK classes (name to module) are not public, read from the running JDK's image. */
+    public Set<String> hiddenJdk(Map<String, String> names) {
+        Map<String, Boolean> known = visibility.computeIfAbsent(Path.of("jrt:"), j -> new ConcurrentHashMap<>());
+        FileSystem jrt = null;
+        Set<String> out = new HashSet<>();
+        for (var e : names.entrySet()) {
+            Boolean pub = known.get(e.getKey());
+            if (pub == null) {
+                pub = true;
+                try {
+                    if (jrt == null) jrt = FileSystems.getFileSystem(java.net.URI.create("jrt:/"));
+                    try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(jrt.getPath("modules", e.getValue(), e.getKey().replace('.', '/') + ".class"))))) {
+                        pub = isPublic(in);
+                    }
+                } catch (IOException | RuntimeException ignored) { }
+                known.put(e.getKey(), pub);
+            }
+            if (!pub) out.add(e.getKey());
+        }
+        return out;
+    }
+
+    /** Reads a class file up to its access flags. */
+    static boolean isPublic(DataInputStream in) throws IOException {
+        if (in.readInt() != 0xCAFEBABE) return true;
+        in.readInt();
+        int count = in.readUnsignedShort();
+        for (int i = 1; i < count; i++) {
+            int tag = in.readUnsignedByte();
+            switch (tag) {
+                case 1 -> in.skipNBytes(in.readUnsignedShort());
+                case 3, 4, 9, 10, 11, 12, 17, 18 -> in.skipNBytes(4);
+                case 5, 6 -> { in.skipNBytes(8); i++; }
+                case 7, 8, 16, 19, 20 -> in.skipNBytes(2);
+                case 15 -> in.skipNBytes(3);
+                default -> { return true; }
+            }
+        }
+        return (in.readUnsignedShort() & 0x0001) != 0;
+    }
+
     /** Exported JDK class names to their module. */
     public Map<String, String> jdk() {
         if (jdkClasses == null) synchronized (this) {

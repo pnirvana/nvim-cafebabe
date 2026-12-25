@@ -101,7 +101,7 @@ Everything a Java IDE does beyond editing goes through these messages. The Neovi
 | `cafebabe/generateSources` | `{}` | runs the code generators of the pom again |
 | `cafebabe/rescan` | `{}` | looks for changes made outside the editor, after running Maven or Gradle for instance |
 | `cafebabe/describe` | `{}` | the same as `cafebabe/project` |
-| `cafebabe/classes` | `{ query }` | `[{ class, name, package, from }]`: classes of the project, its dependencies and the JDK |
+| `cafebabe/classes` | `{ query, uri?, all? }` | `[{ class, name, package, from, project, internal }]`: classes of the project, nearest to `uri` first; with `all` (the default) or when the project has no match, also of its dependencies and the JDK. Exact names first, then project classes, then libraries; `internal` ones (internal packages, non-public classes) last |
 | `cafebabe/class` | `{ class, uri }` | `Location` of a class's source, extracted or decompiled if necessary |
 | `cafebabe/locate` | `{ class }` | `{ path, library }`: the file of a class, for stack traces |
 | `cafebabe/fqn` | `{ uri, position }` | qualified name of the symbol at the position |

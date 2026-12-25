@@ -12,56 +12,132 @@ import java.util.*;
 /** Finds types by name in the project, its dependencies and the JDK. */
 final class Classes {
     private static final int LIMIT = 200;
+    /** Packages nobody means to open unless they ask for them by name. */
+    private static final java.util.regex.Pattern INTERNAL = java.util.regex.Pattern.compile(
+            "^(sun|jdk\\.internal|com\\.sun)\\.|\\.(internal|impl|shaded|shadow|repackaged|vendor|thirdparty)\\.");
 
-    private record Hit(String type, String from, int rank) { }
+    /**
+     * One match. Sorted by: demoted internals last; then exact names, project classes, library classes; then how well the
+     * name matches, nearness to the current file and shorter names. jar is null for the JDK and the project.
+     */
+    private record Hit(String type, String from, int quality, boolean project, int near, Path jar) {
+        int group() { return quality <= 1 ? 0 : project ? 1 : 2; }
+        boolean internal(Set<String> hidden) { return !project && (INTERNAL.matcher(type).find() || hidden.contains(type)); }
+    }
 
     private final Engine engine;
 
     Classes(Engine e) { engine = e; }
 
-    /** "ArrLi", "java.util.Arr" and "Map.Entry" all work. */
-    JsonArray search(String query) {
+    /**
+     * "ArrLi", "java.util.Arr" and "Map.Entry" all work. Without all, only project classes are searched, unless none
+     * matches. Each result says whether it is in the project and whether it was demoted.
+     */
+    JsonArray search(String query, Path near, boolean all) {
         String q = query.trim().replace('$', '.').replace(" ", "");
-        int dot = q.lastIndexOf('.');
-        Items name = new Items(new Text(q.substring(dot + 1)), q.length() - dot - 1);
-        String in = dot < 0 ? "" : q.substring(0, dot).toLowerCase(Locale.ROOT);
-        Map<String, Hit> out = new HashMap<>();
         if (q.isEmpty()) return new JsonArray();
+        int dot = q.lastIndexOf('.');
+        String name = q.substring(dot + 1), in = dot < 0 ? "" : q.substring(0, dot).toLowerCase(Locale.ROOT);
+        Project.Module here = near == null ? null : engine.project.moduleOf(near);
+        Map<String, Hit> out = new HashMap<>();
         for (Source s : engine.sources.all()) {
             if (s.scope == null || engine.library.contains(s.path)) continue;
-            Decl.walk(engine.decls(s), d -> { if (d.isType()) add(out, d.owner, s.scope.module.toString(), name, in, 0); });
+            int n = (s.scope.module == here ? 0 : 1) + (s.scope.test ? 2 : 0);
+            Decl.walk(engine.decls(s), d -> { if (d.isType()) add(out, d.owner, s.scope.module.toString(), name, in, true, n, null); });
         }
-        Set<Path> jars = new LinkedHashSet<>();
-        for (Project.Module m : engine.project.modules) jars.addAll(m.test.jars());
-        for (Path j : jars) {
-            String from = j.getFileName().toString().replaceAll("\\.jar$", "");
-            for (String c : engine.library.classes(j)) add(out, c, from, name, in, 1);
+        boolean libraries = all || out.isEmpty();
+        if (libraries) {
+            Set<Path> jars = new LinkedHashSet<>();
+            for (Project.Module m : engine.project.modules) jars.addAll(m.test.jars());
+            for (Path j : jars) {
+                String from = j.getFileName().toString().replaceAll("\\.jar$", "");
+                for (String c : engine.library.classes(j)) add(out, c, from, name, in, false, 0, j);
+            }
+            engine.checkCancelled.run();
+            engine.library.jdk().forEach((c, module) -> add(out, c, module, name, in, false, 0, null));
         }
-        engine.checkCancelled.run();
-        engine.library.jdk().forEach((c, module) -> add(out, c, module, name, in, 1));
+        // Asked for by full name or by package: nothing is demoted.
+        boolean explicit = !in.isEmpty();
+        Set<String> hidden = new HashSet<>();
+        if (libraries && !explicit) {
+            Map<Path, List<String>> byJar = new HashMap<>();
+            Map<String, String> jdk = new HashMap<>();
+            for (Hit h : out.values()) {
+                if (h.project || h.quality <= 1) continue;
+                if (h.jar != null) byJar.computeIfAbsent(h.jar, k -> new ArrayList<>()).add(h.type);
+                else jdk.put(h.type, h.from);
+            }
+            byJar.forEach((j, names) -> hidden.addAll(engine.library.hidden(j, names)));
+            hidden.addAll(engine.library.hiddenJdk(jdk));
+        }
+        Map<String, Boolean> demoted = new HashMap<>();
+        for (Hit h : out.values()) demoted.put(h.type, !explicit && h.quality > 1 && h.internal(hidden));
         List<Hit> l = new ArrayList<>(out.values());
-        l.sort(Comparator.comparingInt(Hit::rank).thenComparingInt(h -> Sym.simple(h.type).length()).thenComparing(Hit::type));
+        l.sort(Comparator.<Hit>comparingInt(h -> demoted.get(h.type) ? 1 : 0).thenComparingInt(Hit::group).thenComparingInt(Hit::quality)
+                .thenComparingInt(Hit::near).thenComparingInt(h -> Sym.simple(h.type).length()).thenComparing(Hit::type));
         return J.arr(l.subList(0, Math.min(LIMIT, l.size())), h -> {
             String shown = h.type.replace('$', '.');
             int p = h.type.lastIndexOf('.');
-            return J.obj("class", h.type, "name", shown.substring(p + 1), "package", p < 0 ? "" : h.type.substring(0, p), "from", h.from);
+            return J.obj("class", h.type, "name", shown.substring(p + 1), "package", p < 0 ? "" : h.type.substring(0, p), "from", h.from,
+                    "project", h.project, "internal", demoted.get(h.type));
         });
     }
 
-    private static void add(Map<String, Hit> out, String type, String from, Items name, String in, int library) {
-        String n = Sym.simple(type);
-        if (!name.matches(n) || out.containsKey(type)) return;
+    private static void add(Map<String, Hit> out, String type, String from, String query, String in, boolean project, int near, Path jar) {
+        if (out.containsKey(type)) return;
+        String n = Sym.simple(type).replace('$', '.');
+        n = n.substring(n.lastIndexOf('.') + 1);
+        int quality = quality(n, query, project);
+        if (quality < 0) return;
         if (!in.isEmpty() && !type.substring(0, Math.max(0, type.length() - n.length() - 1)).replace('$', '.').toLowerCase(Locale.ROOT).contains(in)) return;
-        String p = name.prefix;
-        int close = n.equals(p) ? 0 : n.equalsIgnoreCase(p) ? 1 : n.startsWith(p) ? 2 : n.toLowerCase(Locale.ROOT).startsWith(p.toLowerCase(Locale.ROOT)) ? 3 : humps(n, p) ? 4 : 5;
-        out.put(type, new Hit(type, from, close * 2 + library));
+        out.put(type, new Hit(type, from, quality, project, near, jar));
     }
 
-    /** Whether each part of "ArrLi" starts a word of "ArrayList". */
-    private static boolean humps(String n, String p) {
-        StringBuilder sb = new StringBuilder();
-        for (char c : p.toCharArray()) { if (Character.isUpperCase(c)) sb.append("[^A-Z]*?"); sb.append(java.util.regex.Pattern.quote("" + c)); }
-        return java.util.regex.Pattern.compile("^" + sb.toString().replaceFirst("^\\[\\^A-Z]\\*\\?", "") + ".*").matcher(n).matches();
+    /**
+     * How well a simple name matches, lower is better, -1 for no match: exact, exact ignoring case, prefix, prefix ignoring
+     * case, start of a camel-case word ("controller" in OrderController) or camel humps ("OrdCon"), anywhere in the name, and,
+     * for project classes only, the letters in order.
+     */
+    static int quality(String n, String p, boolean loose) {
+        if (p.isEmpty()) return 0;
+        String ln = n.toLowerCase(Locale.ROOT), lp = p.toLowerCase(Locale.ROOT);
+        if (n.equals(p)) return 0;
+        if (ln.equals(lp)) return 1;
+        if (n.startsWith(p)) return 2;
+        if (ln.startsWith(lp)) return 3;
+        for (int i = ln.indexOf(lp); i >= 0; i = ln.indexOf(lp, i + 1)) if (wordStart(n, i)) return 4;
+        if (humps(n, p)) return 4;
+        if (ln.contains(lp) && p.length() > 2) return 5;
+        if (!loose || Character.toLowerCase(n.charAt(0)) != lp.charAt(0)) return -1;
+        int i = 0;
+        for (int k = 0; k < ln.length() && i < lp.length(); k++) if (ln.charAt(k) == lp.charAt(i)) i++;
+        return i == lp.length() ? 6 : -1;
+    }
+
+    /** Whether a camel-case, digit or underscore boundary is at i. */
+    private static boolean wordStart(String n, int i) {
+        if (i == 0) return true;
+        char c = n.charAt(i), b = n.charAt(i - 1);
+        return Character.isUpperCase(c) && !Character.isUpperCase(b) || b == '_' || Character.isDigit(c) != Character.isDigit(b)
+                || Character.isUpperCase(c) && i + 1 < n.length() && Character.isLowerCase(n.charAt(i + 1));
+    }
+
+    /** Whether each capitalised part of "ArrLi" (or "arrLi") starts a word of "ArrayList", in order. */
+    static boolean humps(String n, String p) {
+        List<String> parts = new ArrayList<>();
+        int s = 0;
+        for (int i = 1; i <= p.length(); i++) if (i == p.length() || Character.isUpperCase(p.charAt(i))) { parts.add(p.substring(s, i)); s = i; }
+        if (parts.size() < 2) return false;
+        int at = 0;
+        for (int k = 0; k < parts.size(); k++) {
+            String part = parts.get(k).toLowerCase(Locale.ROOT);
+            int found = -1;
+            for (int i = n.toLowerCase(Locale.ROOT).indexOf(part, at); i >= 0; i = n.toLowerCase(Locale.ROOT).indexOf(part, i + 1))
+                if ((k == 0 ? i == 0 : wordStart(n, i))) { found = i; break; }
+            if (found < 0) return false;
+            at = found + part.length();
+        }
+        return true;
     }
 
     /** Where a type is declared; library files are extracted or decompiled for this. */
