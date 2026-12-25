@@ -487,12 +487,30 @@ public final class Engine implements JavaCompletion.Types {
         };
     }
 
-    private static JsonObject symbol(Text t, Decl d) {
+    private static JsonObject symbol(Text t, Decl d, Map<String, List<Decl>> generated) {
+        JsonArray children = J.arr(d.children, c -> symbol(t, c, generated));
+        if (d.isType()) for (Decl g : generated.getOrDefault(d.owner, List.of())) children.add(symbol(t, g, generated));
         return J.obj("name", d.name, "detail", d.detail, "kind", symbolKind(d), "range", t.range(new Span(Math.min(d.full.start(), d.span.start()), Math.max(d.full.end(), d.span.end()))),
-                "selectionRange", t.range(d.span), "children", J.arr(d.children, c -> symbol(t, c)));
+                "selectionRange", t.range(d.span), "children", children);
     }
 
-    public JsonArray documentSymbols(Source s) { return J.arr(decls(s), d -> symbol(s.text, d)); }
+    /** The file's declarations, with the members Lombok generates in Java files that use it. */
+    public JsonArray documentSymbols(Source s) {
+        List<Decl> ds = decls(s);
+        Map<String, List<Decl>> generated = Map.of();
+        if (!s.groovy && s.scope != null && !library.contains(s.path) && Lombok.used(s.text.s)) {
+            try {
+                generated = cafebabe.java.JavaGenerated.of(java.analyze(s), ds, type -> m -> {
+                    Decl f = m.kind == Decl.Kind.CTOR ? null : Lombok.field(type, m.sym());
+                    return f == null ? null : f.span;
+                });
+            } catch (RuntimeException | LinkageError e) {
+                Log.warn("generated members of " + s.path, e);
+            }
+        }
+        Map<String, List<Decl>> g = generated;
+        return J.arr(ds, d -> symbol(s.text, d, g));
+    }
 
     /** References including configuration files that set the property. */
     public JsonArray allReferences(Source s, int offset, boolean declaration) {

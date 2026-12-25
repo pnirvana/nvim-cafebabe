@@ -54,7 +54,8 @@ Settings are `initializationOptions`. All are optional:
 ## What it offers through LSP
 
 Completion (with resolve), signature help, hover, definition, declaration, type definition, implementation,
-references, document highlights, document and workspace symbols, rename (with prepare, and renaming files),
+references, document highlights, document symbols (in Java files that use Lombok, with the generated members, `detail` ending in
+`· Lombok`), workspace symbols, rename (with prepare, and renaming files),
 code actions (quick fixes, extract, inline, organize imports, generate, implement, create test), formatting of
 documents and ranges, folding, inlay hints, semantic tokens, call and type hierarchy, and diagnostics published
 per file. Positions are UTF-16. Library sources, JDK sources and decompiled classes are files in the cache, so

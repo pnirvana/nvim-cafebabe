@@ -124,6 +124,18 @@ vim.cmd.edit(pom)
 maven.insert("org.slf4j", "slf4j-api", "2.0.13")
 check("dependency is inserted", table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("slf4j%-api</artifactId>\n%s+<version>2.0.13</version>\n    </dependency>\n  </dependencies>"), vim.api.nvim_buf_get_lines(0, 0, -1, false))
 
+vim.cmd.edit(work .. "/core/src/main/java/shop/Item.java")
+local symbols = (server.client():request_sync("textDocument/documentSymbol", { textDocument = vim.lsp.util.make_text_document_params() }, 60000, 0) or {}).result or {}
+local function member(ss, name, detail)
+  for _, s in ipairs(ss) do if s.name == name and (not detail or (s.detail or ""):find(detail, 1, true)) then return s end end
+end
+local item = member(symbols, "Item") or { children = {} }
+local getter, builder, equals = member(item.children, "getName", "Lombok"), member(item.children, "ItemBuilder"), member(item.children, "equals")
+local function at(s) local p = s.selectionRange.start return vim.api.nvim_buf_get_lines(0, p.line, p.line + 1, false)[1]:sub(p.character + 1, s.selectionRange["end"].character) end
+check("outline shows Lombok members", getter and builder and member(builder.children, "build") and equals and member(item.children, "Item", "String name, int cents)"), item.children)
+check("Lombok members point at their cause", getter and at(getter) == "name" and equals and at(equals) == "@Data" and builder and at(builder) == "@Builder", item.children)
+check("written members stay plain", member(item.children, "name") and not member(item.children, "name").detail:find("Lombok"), item.children)
+
 vim.cmd.edit(work .. "/app/src/test/groovy/shop/app/NewSpec.groovy")
 check("new files get a template", vim.api.nvim_buf_get_lines(0, 4, 5, false)[1] == "class NewSpec extends Specification {", vim.api.nvim_buf_get_lines(0, 0, -1, false))
 

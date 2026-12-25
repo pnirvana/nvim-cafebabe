@@ -44,7 +44,8 @@ trust.
   (`ResTemp`) or package (`util.Map.Entry`). Library classes open as source or decompiled.
 - **Spock**: typed data variables, block labels, mocks and interactions, feature names everywhere.
 - **Lombok**: understood everywhere, Groovy included. Getters, setters, `with` methods, builders and `@Singular`
-  adders lead to their field and are renamed with it. `lombok.config` is respected.
+  adders lead to their field and are renamed with it. `lombok.config` is respected. The members Lombok generates appear in the
+  outline (`<leader>cs`, `<leader>ss`, outline.nvim) marked `· Lombok`, and jump to the field or annotation behind them.
   A logger annotation whose library is missing is reported, with the ones that would work as fixes.
 - **Spring**: completion, documentation, navigation and checks in `application*.yml`/`.properties`, for library
   properties and your own `@ConfigurationProperties`; `${...}` placeholders in code; warnings for missing or ambiguous
