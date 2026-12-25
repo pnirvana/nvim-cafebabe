@@ -17,7 +17,51 @@ end
 
 local function from(x) return x.internal and x.from .. " · internal" or x.from end
 
+--- Classes picked before and how often, kept across restarts: they rank first among equally good matches.
+local picks_file = vim.fn.stdpath("state") .. "/cafebabe/class-picks.json"
+local picks
+
+local function load_picks()
+  if picks then return picks end
+  local ok, data = pcall(function() return vim.json.decode(table.concat(vim.fn.readfile(picks_file), "\n")) end)
+  picks = ok and type(data) == "table" and data or {}
+  return picks
+end
+
+local function remember(class)
+  local p = load_picks()
+  p[class] = (p[class] or 0) + 1
+  local list = vim.tbl_keys(p)
+  if #list > 500 then
+    table.sort(list, function(a, b) return p[a] > p[b] end)
+    for i = 401, #list do p[list[i]] = nil end
+  end
+  vim.fn.mkdir(vim.fs.dirname(picks_file), "p")
+  pcall(vim.fn.writefile, { vim.json.encode(p) }, picks_file)
+end
+
+--- Java and Groovy files open lately, latest first.
+local function recent()
+  local out, seen = {}, {}
+  local function add(f)
+    if #out >= 30 or f == "" or seen[f] or not (f:match("%.java$") or f:match("%.groovy$")) then return end
+    seen[f] = true
+    out[#out + 1] = vim.uv.fs_realpath(f) or f
+  end
+  local bufs = vim.fn.getbufinfo({ buflisted = 1 })
+  table.sort(bufs, function(a, b) return a.lastused > b.lastused end)
+  for _, b in ipairs(bufs) do add(b.name) end
+  for _, f in ipairs(vim.v.oldfiles or {}) do add(f) end
+  return out
+end
+
+local function params(q, uri, all)
+  local p = load_picks()
+  return { query = q, uri = uri, all = all, picked = next(p) and p or vim.empty_dict(), recent = recent() }
+end
+
 local function open(item, uri)
+  remember(item.class)
   server.request("cafebabe/class", { class = item.class, uri = uri }, function(loc)
     if not loc then return ui.notify("No source or bytecode found for " .. item.class, vim.log.levels.WARN) end
     ui.open(vim.uri_to_fname(loc.uri), loc.range.start.line + 1, loc.range.start.character)
@@ -44,7 +88,7 @@ local function live(query, uri, client)
         vim.schedule(function()
           if async:aborted() then return end
           local _
-          _, id = client:request("cafebabe/classes", { query = search, uri = uri, all = M.libraries }, function(_, r)
+          _, id = client:request("cafebabe/classes", params(search, uri, M.libraries), function(_, r)
             result, done = r, true
             async:resume()
           end)
@@ -88,7 +132,7 @@ function M.find(query)
   function ask(q, all)
     if not q or q == "" then return end
     all = all or M.libraries
-    server.request("cafebabe/classes", { query = q, uri = uri, all = all }, function(list)
+    server.request("cafebabe/classes", params(q, uri, all), function(list)
       if not list or #list == 0 then return ui.notify("No class matches " .. q, vim.log.levels.WARN) end
       local more = not all and list[1].project ~= false
       if more then list[#list + 1] = { more = true } end

@@ -40,10 +40,12 @@ trust.
   and decompiled classes), implementations, references, hover, signature help, rename (including Groovy properties
   and their Java accessors), file renames and moves, call and type hierarchy, semantic highlighting, inlay hints,
   formatting (Eclipse profiles for Java; aligned data tables for Spock).
-- **Class search** (`<leader>jf`): project classes by parts of the name (`controller` finds `OrderController`, `ResTemp`
-  finds `RestTemplate`) or package (`util.Map.Entry`), nearest module first. `<a-l>` in the picker adds dependencies and
-  the JDK, and they are searched anyway when nothing in the project matches. Your classes still come first, after exact
-  name matches; internal and non-public library classes come last. Library classes open as source or decompiled.
+- **Class search** (`<leader>jf`): project classes by the starts of words in the name, as in IntelliJ: `ordha` and
+  `OrdHa` find `OrderCommandHandlers`, `controller` finds `OrderController`; or by package (`util.Map.Entry`). `<a-l>` in
+  the picker adds dependencies and the JDK, and they are searched anyway when nothing in the project matches. Exact names
+  come first, then your classes, then libraries; internal and non-public library classes come last. Among equal matches,
+  classes you picked before and recently opened ones come first, then the current module. Library classes open as
+  source or decompiled.
 - **Spock**: typed data variables, block labels, mocks and interactions, feature names everywhere.
 - **Lombok**: understood everywhere, Groovy included. Getters, setters, `with` methods, builders and `@Singular`
   adders lead to their field and are renamed with it. `lombok.config` is respected. The members Lombok generates appear in the

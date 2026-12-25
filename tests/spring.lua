@@ -28,6 +28,8 @@ local function edit(path)
 end
 local function here() return { vim.api.nvim_buf_get_name(0), vim.api.nvim_win_get_cursor(0) } end
 
+-- Classes picked in earlier runs would change the order of class search results.
+vim.fn.delete(vim.fn.stdpath("state") .. "/cafebabe/class-picks.json")
 require("cafebabe").setup({})
 local server = require("cafebabe.server")
 local yml = work .. "/src/main/resources/application.yml"
@@ -141,7 +143,8 @@ local function class(query, want)
   wait(function() return items end, 20000)
 end
 class("ResTemp", "org.springframework.web.client.RestTemplate")
-check("class search finds dependencies", items and items[1]:find("^RestTemplate  org.springframework.web.client  spring%-web%-"), items and vim.list_slice(items, 1, 5))
+-- RestTemplateAutoConfiguration was opened above, and recently opened classes come first among equal matches.
+check("class search finds dependencies", items and vim.iter(vim.list_slice(items, 1, 2)):any(function(x) return x:find("^RestTemplate  org.springframework.web.client  spring%-web%-") ~= nil end), items and vim.list_slice(items, 1, 5))
 check("and opens them", wait(function() return vim.api.nvim_buf_get_name(0):find("/RestTemplate.java", 1, true) and vim.api.nvim_get_current_line():find("class RestTemplate") end, 60000), here())
 class("util.map.ent", "java.util.Map$Entry")
 check("class search finds nested JDK types", wait(function() return vim.api.nvim_buf_get_name(0):find("java/util/Map.java", 1, true) and vim.api.nvim_get_current_line():find("interface Entry") end, 20000), { items and vim.list_slice(items, 1, 5), here() })
@@ -205,8 +208,8 @@ vim.cmd([[silent! %s/\[title: /[title: /]])
 require("cafebabe.test").file()
 check("Spring spec runs", wait(function() return done end, 120000), notes)
 check("renamed code still passes", done and done.failed <= 1 and done.passed >= 2, done)
-local function classes(query, all)
-  local r = server.client():request_sync("cafebabe/classes", { query = query, uri = vim.uri_from_bufnr(0), all = all }, 60000, 0)
+local function classes(query, all, extra)
+  local r = server.client():request_sync("cafebabe/classes", vim.tbl_extend("force", { query = query, uri = vim.uri_from_bufnr(0), all = all }, extra or {}), 60000, 0)
   return r and r.result or {}
 end
 local function names(list, n)
@@ -225,6 +228,13 @@ found = classes("string", true)
 check("the class everyone uses comes first", found[1] and found[1].class == "java.lang.String", names(found, 5))
 found = classes("list", true)
 check("core JDK and top-level classes come before others of the same name", found[1] and found[1].class == "java.util.List", names(found, 5))
+found = classes("controller", true, { picked = { ["org.springframework.web.servlet.mvc.Controller"] = 3 } })
+check("classes picked before come first among equals", found[1] and found[1].class == "org.springframework.web.servlet.mvc.Controller", names(found, 4))
+found = classes("prices", false, { recent = { vim.uv.fs_realpath(work .. "/src/main/java/shop/StandardPrices.java") } })
+local order = names(found, 4)
+check("recently opened classes come first among equals", vim.fn.index(order, "StandardPrices") >= 0 and vim.fn.index(order, "StandardPrices") < vim.fn.index(order, "SalePrices"), order)
+check("lowercase abbreviations match word starts", (classes("procon", false)[1] or {}).name == "ProductController")
+check("letters scattered inside words do not match", #classes("prtlr", false) == 0 or classes("prtlr", false)[1].project == false)
 check("camel humps find project classes", classes("ProdCon", false)[1].name == "ProductController")
 found = classes("ResponseEntity", false)
 check("libraries are searched when the project has no match", found[1] and found[1].name == "ResponseEntity" and found[1].project == false, names(found, 5))

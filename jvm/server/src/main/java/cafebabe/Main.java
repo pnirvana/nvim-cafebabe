@@ -425,7 +425,11 @@ public final class Main {
             case "cafebabe/classes" -> {
                 Path near = null;
                 try { if (J.str(p, "uri") != null) near = Uris.path(J.str(p, "uri")); } catch (RuntimeException ignored) { }
-                yield new Classes(engine).search(J.str(p, "query", ""), near, J.bool(p, "all", true));
+                Map<String, Integer> picked = new HashMap<>();
+                for (var e : J.sub(p, "picked").entrySet()) if (e.getValue().isJsonPrimitive()) picked.put(e.getKey(), e.getValue().getAsInt());
+                List<Path> opened = new ArrayList<>();
+                for (String f : J.strs(p, "recent")) try { opened.add(Path.of(f)); } catch (RuntimeException ignored) { }
+                yield new Classes(engine).search(J.str(p, "query", ""), near, J.bool(p, "all", true), picked, opened);
             }
             case "cafebabe/class" -> {
                 var l = new Classes(engine).locate(p.has("uri") ? Uris.path(J.str(p, "uri")) : null, J.str(p, "class"));
