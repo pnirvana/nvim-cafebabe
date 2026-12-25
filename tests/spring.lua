@@ -221,6 +221,10 @@ local rank
 for i, x in ipairs(found) do if x.name == "ProductController" then rank = rank or i end end
 -- Only classes named exactly "Controller" may come first.
 check("project classes come before library ones", rank and vim.iter({ unpack(found, 1, rank - 1) }):all(function(x) return x.name:match("[^.]+$") == "Controller" end), names(found, 8))
+found = classes("string", true)
+check("the class everyone uses comes first", found[1] and found[1].class == "java.lang.String", names(found, 5))
+found = classes("list", true)
+check("core JDK and top-level classes come before others of the same name", found[1] and found[1].class == "java.util.List", names(found, 5))
 check("camel humps find project classes", classes("ProdCon", false)[1].name == "ProductController")
 found = classes("ResponseEntity", false)
 check("libraries are searched when the project has no match", found[1] and found[1].name == "ResponseEntity" and found[1].project == false, names(found, 5))

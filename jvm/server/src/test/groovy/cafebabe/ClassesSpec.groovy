@@ -12,6 +12,8 @@ class ClassesSpec extends Specification {
         'Controller'         | 'Controller'   | false || 0
         'Controller'         | 'controller'   | false || 1
         'ControllerAdvice'   | 'Controller'   | false || 2
+        'sync_return'        | 's'            | false || 3
+        'string'             | 'string'       | false || 1
         'ControllerAdvice'   | 'controller'   | false || 3
         'OrderController'    | 'controller'   | false || 4
         'OrderController'    | 'OrdCon'       | false || 4

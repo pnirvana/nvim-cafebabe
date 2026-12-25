@@ -18,10 +18,14 @@ final class Classes {
 
     /**
      * One match. Sorted by: demoted internals last; then exact names, project classes, library classes; then how well the
-     * name matches, nearness to the current file and shorter names. jar is null for the JDK and the project.
+     * name matches; then, among equals, nearness to the current file, use in the project, shorter names, top-level before
+     * nested, the core JDK packages and the shorter full name. jar is null for the JDK and the project.
      */
     private record Hit(String type, String from, int quality, boolean project, int near, Path jar) {
         int group() { return quality <= 1 ? 0 : project ? 1 : 2; }
+        boolean nested() { return type.indexOf('$', type.lastIndexOf('.') + 1) > 0; }
+        String pkg() { return type.substring(0, Math.max(0, type.lastIndexOf('.'))); }
+        int core() { return pkg().equals("java.lang") ? 0 : pkg().equals("java.util") ? 1 : pkg().startsWith("java.") ? 2 : 3; }
         boolean internal(Set<String> hidden) { return !project && (INTERNAL.matcher(type).find() || hidden.contains(type)); }
     }
 
@@ -51,10 +55,10 @@ final class Classes {
             for (Project.Module m : engine.project.modules) jars.addAll(m.test.jars());
             for (Path j : jars) {
                 String from = j.getFileName().toString().replaceAll("\\.jar$", "");
-                for (String c : engine.library.classes(j)) add(out, c, from, name, in, false, 0, j);
+                for (String c : engine.library.classes(j)) add(out, c, from, name, in, false, LIBRARY, j);
             }
             engine.checkCancelled.run();
-            engine.library.jdk().forEach((c, module) -> add(out, c, module, name, in, false, 0, null));
+            engine.library.jdk().forEach((c, module) -> add(out, c, module, name, in, false, LIBRARY, null));
         }
         // Asked for by full name or by package: nothing is demoted.
         boolean explicit = !in.isEmpty();
@@ -72,15 +76,63 @@ final class Classes {
         }
         Map<String, Boolean> demoted = new HashMap<>();
         for (Hit h : out.values()) demoted.put(h.type, !explicit && h.quality > 1 && h.internal(hidden));
+        Map<String, Integer> used = usage();
         List<Hit> l = new ArrayList<>(out.values());
         l.sort(Comparator.<Hit>comparingInt(h -> demoted.get(h.type) ? 1 : 0).thenComparingInt(Hit::group).thenComparingInt(Hit::quality)
-                .thenComparingInt(Hit::near).thenComparingInt(h -> Sym.simple(h.type).length()).thenComparing(Hit::type));
+                .thenComparingInt(Hit::near).thenComparingInt(h -> -used.getOrDefault(h.type.replace('$', '.'), 0)).thenComparingInt(h -> simpleName(h.type).length())
+                .thenComparing(Hit::nested).thenComparingInt(Hit::core).thenComparingInt(h -> h.type.length()).thenComparing(Hit::type));
         return J.arr(l.subList(0, Math.min(LIMIT, l.size())), h -> {
             String shown = h.type.replace('$', '.');
             int p = h.type.lastIndexOf('.');
             return J.obj("class", h.type, "name", shown.substring(p + 1), "package", p < 0 ? "" : h.type.substring(0, p), "from", h.from,
                     "project", h.project, "internal", demoted.get(h.type));
         });
+    }
+
+    /** Nearness of library classes: after every project class. */
+    private static final int LIBRARY = 4;
+
+    private static String simpleName(String type) {
+        String n = Sym.simple(type).replace('$', '.');
+        return n.substring(n.lastIndexOf('.') + 1);
+    }
+
+    private static final java.util.regex.Pattern IMPORT = java.util.regex.Pattern.compile("(?m)^\\s*import\\s+(?:static\\s+)?([\\w.$]+?)(\\.\\*)?\\s*;?\\s*$");
+    private static final java.util.regex.Pattern WORD = java.util.regex.Pattern.compile("\\b[A-Z][\\w$]*");
+    private static final List<String> GROOVY_DEFAULTS = List.of("java.util", "java.io", "java.net", "groovy.lang", "groovy.util", "java.math");
+    /** Per project file, the qualified names it may refer to: its imports, and each capitalised word in each package it sees whole. */
+    private static final Map<Source, Long> refStamps = new WeakHashMap<>();
+    private static final Map<Source, Set<String>> refs = new WeakHashMap<>();
+    private static Map<String, Integer> usage = Map.of();
+    private static long usageStamp = -1;
+    private static Sources usageOf;
+
+    private static Set<String> refs(Source s) {
+        if (Objects.equals(refStamps.get(s), s.stamp)) return refs.get(s);
+        Set<String> imports = new HashSet<>(), packages = new HashSet<>(List.of("java.lang")), words = new HashSet<>();
+        if (!s.pkg().isEmpty()) packages.add(s.pkg());
+        if (s.groovy) packages.addAll(GROOVY_DEFAULTS);
+        for (var m = IMPORT.matcher(s.text.s); m.find(); ) (m.group(2) != null ? packages : imports).add(m.group(1));
+        for (var m = WORD.matcher(s.text.s); m.find(); ) words.add(m.group());
+        Set<String> out = new HashSet<>(imports);
+        for (String p : packages) for (String w : words) out.add(p + "." + w);
+        refs.put(s, out);
+        refStamps.put(s, s.stamp);
+        return out;
+    }
+
+    /** In how many project files each qualified name (nested ones with dots) may be used; rebuilt when sources change. */
+    private Map<String, Integer> usage() {
+        if (usageOf == engine.sources && usageStamp == engine.sources.stamp) return usage;
+        Map<String, Integer> out = new HashMap<>();
+        for (Source s : engine.sources.all()) {
+            if (s.scope == null || engine.library.contains(s.path)) continue;
+            for (String r : refs(s)) out.merge(r, 1, Integer::sum);
+        }
+        usage = out;
+        usageStamp = engine.sources.stamp;
+        usageOf = engine.sources;
+        return out;
     }
 
     private static void add(Map<String, Hit> out, String type, String from, String query, String in, boolean project, int near, Path jar) {
@@ -101,9 +153,11 @@ final class Classes {
     static int quality(String n, String p, boolean loose) {
         if (p.isEmpty()) return 0;
         String ln = n.toLowerCase(Locale.ROOT), lp = p.toLowerCase(Locale.ROOT);
-        if (n.equals(p)) return 0;
+        // Case only counts when the query has capitals: "string" means String as much as anything named string.
+        boolean cased = !p.equals(lp);
+        if (cased && n.equals(p)) return 0;
         if (ln.equals(lp)) return 1;
-        if (n.startsWith(p)) return 2;
+        if (cased && n.startsWith(p)) return 2;
         if (ln.startsWith(lp)) return 3;
         for (int i = ln.indexOf(lp); i >= 0; i = ln.indexOf(lp, i + 1)) if (wordStart(n, i)) return 4;
         if (humps(n, p)) return 4;
